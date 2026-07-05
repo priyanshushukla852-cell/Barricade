@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { useGameStore } from '../store/gameStore';
+import { useAnalysisStore } from '../store/analysisStore';
 import { useSocket, emit } from './useSocket';
 import {
   applyMove,
@@ -75,10 +76,11 @@ export function useGame({
 
   function onConfirmMove(dir: Direction, landingOverride?: Position): void {
     if (!online) {
-      if (!gameState) return;
+      if (!gameState || !activeColor) return;
       try {
         const next = applyMove(gameState, dir, landingOverride);
         const winner = checkWinner(next);
+        useAnalysisStore.getState().recordMove(activeColor, { type: 'move', direction: dir, landingOverride });
         setGameState(winner ? { ...next, winner, phase: 'game_over' } : next);
       } catch {
         // invalid move — ignore
@@ -107,9 +109,10 @@ export function useGame({
 
   function onConfirmWall(edge: Edge): void {
     if (!online) {
-      if (!gameState) return;
+      if (!gameState || !activeColor) return;
       try {
         const next = applyWall(gameState, edge);
+        useAnalysisStore.getState().recordMove(activeColor, { type: 'wall', edge });
         setGameState(next);
       } catch {
         // invalid wall — ignore

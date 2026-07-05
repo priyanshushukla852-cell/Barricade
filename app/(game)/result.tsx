@@ -4,6 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { socket } from '../../lib/socketClient';
 import { emit } from '../../hooks/useSocket';
 import { useGameStore } from '../../store/gameStore';
+import { useAnalysisStore } from '../../store/analysisStore';
 import { createInitialState } from '@shared/game';
 import type { PieceColor, TimerOption } from '@shared/types';
 
@@ -41,6 +42,7 @@ export default function ResultScreen() {
   const setPlayerColor = useGameStore((s) => s.setPlayerColor);
   const setGameState = useGameStore((s) => s.setGameState);
   const clearSelection = useGameStore((s) => s.clearSelection);
+  const moveLogLength = useAnalysisStore((s) => s.moveLog.length);
 
   const [rematchState, setRematchState] = useState<RematchState>('idle');
   const rematchStateRef = useRef(rematchState);
@@ -123,6 +125,7 @@ export default function ResultScreen() {
       : null;
 
     clearSelection();
+    useAnalysisStore.getState().resetLog();
     setGameState(createInitialState(newTimerConfig));
     setPlayerColor(newColor);
 
@@ -182,6 +185,15 @@ export default function ResultScreen() {
           >
             <Text style={styles.btnPrimaryText}>{rematchButtonLabel()}</Text>
           </Pressable>
+
+          {!isOnline && moveLogLength > 0 && (
+            <Pressable
+              style={[styles.btn, styles.btnSecondary]}
+              onPress={() => router.push('/(game)/analysis')}
+            >
+              <Text style={styles.btnSecondaryText}>Analyze Game</Text>
+            </Pressable>
+          )}
 
           <Pressable
             style={[styles.btn, styles.btnSecondary]}

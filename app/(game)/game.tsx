@@ -18,6 +18,7 @@ import { ChatDrawer } from '../../components/ui/ChatDrawer';
 import type { ChatMessage } from '../../components/ui/ChatDrawer';
 import { useGame } from '../../hooks/useGame';
 import { useGameStore } from '../../store/gameStore';
+import { useAnalysisStore } from '../../store/analysisStore';
 import { useAuthStore } from '../../store/authStore';
 import { emit } from '../../hooks/useSocket';
 import { socket } from '../../lib/socketClient';
@@ -166,6 +167,7 @@ export default function GameScreen() {
           try {
             const next = applyMove(state, dir);
             const winner = checkWinner(next);
+            useAnalysisStore.getState().recordMove(state.currentTurn, { type: 'move', direction: dir });
             useGameStore.getState().setGameState(winner ? { ...next, winner, phase: 'game_over' } : next);
             return;
           } catch { /* try next direction */ }
@@ -175,11 +177,13 @@ export default function GameScreen() {
         try {
           const next = applyMove(state, action.direction, action.landingOverride);
           const winner = checkWinner(next);
+          useAnalysisStore.getState().recordMove(state.currentTurn, action);
           useGameStore.getState().setGameState(winner ? { ...next, winner, phase: 'game_over' } : next);
         } catch { applyFallbackMove(); }
       } else {
         try {
           const next = applyWall(state, action.edge);
+          useAnalysisStore.getState().recordMove(state.currentTurn, action);
           useGameStore.getState().setGameState(next);
         } catch { applyFallbackMove(); }
       }

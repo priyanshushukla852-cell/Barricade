@@ -537,6 +537,61 @@ const HARD_BUDGET_MS = 1500;
 const HARD_MAX_ROOT_WALLS = 6;
 const PATH_TIEBREAK_BONUS = 0.05;
 
+// Structural equality for two actions — same move direction + landing square,
+// or the same wall edge (order-independent, since edges are always normalized
+// before being placed on the board).
+function actionsEqual(a: ComputerAction, b: ComputerAction): boolean {
+  if (a.type !== b.type) return false;
+  if (a.type === 'move' && b.type === 'move') {
+    return (
+      a.direction === b.direction &&
+      (a.landingOverride?.row ?? -1) === (b.landingOverride?.row ?? -1) &&
+      (a.landingOverride?.col ?? -1) === (b.landingOverride?.col ?? -1)
+    );
+  }
+  if (a.type === 'wall' && b.type === 'wall') return edgesEqual(a.edge, b.edge);
+  return false;
+}
+
+// Enumerates every root action (all moves, all deflected jumps, up to
+// maxRootWalls wall candidates) and scores each via minimax from aiColor's
+// perspective. Shared by hardMove (which keeps the best) and evaluateMove
+// (analysis, which needs the full ranked list to grade a specific action).
+function computeRootScores(
+  state: GameState,
+  aiColor: PieceColor,
+  depth: number,
+  deadline: number,
+  maxRootWalls: number,
+): { action: ComputerAction; score: number }[] {
+  type RootAction = { action: ComputerAction; next: GameState };
+  const rootActions: RootAction[] = [];
+
+  for (const dir of getValidMoves(state)) {
+    try { rootActions.push({ action: { type: 'move', direction: dir }, next: applyMove(state, dir) }); }
+    catch { /* skip */ }
+  }
+  for (const dj of getDeflectedJumps(state)) {
+    try {
+      rootActions.push({
+        action: { type: 'move', direction: dj.jumpDir, landingOverride: dj.landPos },
+        next: applyMove(state, dj.jumpDir, dj.landPos),
+      });
+    } catch { /* skip */ }
+  }
+  for (const edge of searchWallCandidates(state).slice(0, maxRootWalls)) {
+    try { rootActions.push({ action: { type: 'wall', edge }, next: applyWall(state, edge) }); }
+    catch { /* skip */ }
+  }
+
+  const scored: { action: ComputerAction; score: number }[] = [];
+  for (const { action, next } of rootActions) {
+    if (scored.length > 0 && Date.now() >= deadline) break;
+    scored.push({ action, score: minimax(next, depth - 1, -Infinity, Infinity, aiColor, deadline) });
+  }
+  return scored;
+}
+
 function hardMove(state: GameState): ComputerAction {
   const computer = state.currentTurn;
   const deadline = Date.now() + HARD_BUDGET_MS;
@@ -560,46 +615,15 @@ function hardMove(state: GameState): ComputerAction {
   const myPath    = bfsPath(state.placedWalls, myPos, myGoalRow);
   const committedMove = resolvePathMove(state, computer, myPath, myGoalRow);
 
-  type RootAction = { action: ComputerAction; next: GameState };
-  const rootActions: RootAction[] = [];
+  const scored = computeRootScores(state, computer, HARD_SEARCH_DEPTH, deadline, HARD_MAX_ROOT_WALLS);
 
-  for (const dir of getValidMoves(state)) {
-    try { rootActions.push({ action: { type: 'move', direction: dir }, next: applyMove(state, dir) }); }
-    catch { /* skip */ }
-  }
-  for (const dj of getDeflectedJumps(state)) {
-    try {
-      rootActions.push({
-        action: { type: 'move', direction: dj.jumpDir, landingOverride: dj.landPos },
-        next: applyMove(state, dj.jumpDir, dj.landPos),
-      });
-    } catch { /* skip */ }
-  }
-  for (const edge of searchWallCandidates(state).slice(0, HARD_MAX_ROOT_WALLS)) {
-    try { rootActions.push({ action: { type: 'wall', edge }, next: applyWall(state, edge) }); }
-    catch { /* skip */ }
-  }
-
-  function isCommittedMove(a: ComputerAction): boolean {
-    return (
-      committedMove !== null &&
-      a.type === 'move' && committedMove.type === 'move' &&
-      a.direction === committedMove.direction &&
-      (a.landingOverride?.row ?? -1) === (committedMove.landingOverride?.row ?? -1) &&
-      (a.landingOverride?.col ?? -1) === (committedMove.landingOverride?.col ?? -1)
-    );
-  }
-
-  // Score the committed path move first so the best-known answer is always
-  // sensible if the deadline cuts the root loop short.
-  rootActions.sort((a, b) => Number(isCommittedMove(b.action)) - Number(isCommittedMove(a.action)));
-
+  // Committed-path tie-break bonus keeps the AI from oscillating between
+  // equal-scoring lines; also acts as the fallback if the deadline is hit
+  // before any root action finishes scoring.
   let best: ComputerAction | null = null;
   let bestScore = -Infinity;
-  for (const { action, next } of rootActions) {
-    if (best !== null && Date.now() >= deadline) break;
-    let score = minimax(next, HARD_SEARCH_DEPTH - 1, -Infinity, Infinity, computer, deadline);
-    if (isCommittedMove(action)) score += PATH_TIEBREAK_BONUS;
+  for (const { action, score: rawScore } of scored) {
+    const score = committedMove && actionsEqual(action, committedMove) ? rawScore + PATH_TIEBREAK_BONUS : rawScore;
     if (score > bestScore) { bestScore = score; best = action; }
   }
 
@@ -610,4 +634,58 @@ export function getComputerMove(state: GameState, difficulty: AiDifficulty): Com
   if (difficulty === 'hard') return hardMove(state);
   if (difficulty === 'medium') return mediumMove(state);
   return easyMove(state);
+}
+
+// ─── Analysis support (post-game, chess.com-style move grading) ─────────────
+//
+// Not part of live AI play — used by shared/game/analyzeGame.ts to grade a
+// finished game move-by-move. Reuses the same minimax/evaluate machinery so
+// "how good was this move" is judged by the same yardstick the AI itself uses.
+
+export interface PositionEvaluation {
+  bestAction: ComputerAction | null;
+  bestScore: number;
+  actualScore: number;
+}
+
+// Analysis isn't time-boxed, so it considers the full scored wall candidate set
+// (searchWallCandidates caps at MAX_WALL_CANDIDATES) rather than the trimmed 6
+// the live hard AI uses.
+const ANALYSIS_MAX_ROOT_WALLS = MAX_WALL_CANDIDATES;
+
+// Scores every candidate root action for the player to move in `state`, then
+// reports the best of them alongside the score of the action actually played
+// (`actualAction`) — even if that action wasn't among the enumerated
+// candidates (e.g. a wall outside the top-K), in which case it's scored
+// directly so a genuinely bad wall still gets graded accurately.
+export function evaluateMove(
+  state: GameState,
+  actualAction: ComputerAction,
+  depth: number,
+  budgetMs: number,
+): PositionEvaluation {
+  const aiColor = state.currentTurn;
+  const deadline = Date.now() + budgetMs;
+  const scored = computeRootScores(state, aiColor, depth, deadline, ANALYSIS_MAX_ROOT_WALLS);
+
+  let bestScore = -Infinity;
+  let bestAction: ComputerAction | null = null;
+  for (const { action, score } of scored) {
+    if (score > bestScore) { bestScore = score; bestAction = action; }
+  }
+
+  let actualScore = scored.find((s) => actionsEqual(s.action, actualAction))?.score;
+  if (actualScore === undefined) {
+    try {
+      const next = actualAction.type === 'move'
+        ? applyMove(state, actualAction.direction, actualAction.landingOverride)
+        : applyWall(state, actualAction.edge);
+      actualScore = minimax(next, depth - 1, -Infinity, Infinity, aiColor, deadline);
+    } catch {
+      actualScore = bestScore; // shouldn't happen — the action was legal when it was played
+    }
+  }
+  if (bestAction === null) { bestAction = actualAction; bestScore = actualScore; }
+
+  return { bestAction, bestScore, actualScore };
 }

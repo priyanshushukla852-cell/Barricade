@@ -14,6 +14,7 @@ import { router } from 'expo-router';
 import { signOut } from '../../hooks/useAuth';
 import { useAuthStore } from '../../store/authStore';
 import { useGameStore } from '../../store/gameStore';
+import { useAnalysisStore } from '../../store/analysisStore';
 import { apiFetch } from '../../lib/api';
 import { HowToPlayModal } from '../../components/ui/HowToPlayModal';
 import { createInitialState } from '@shared/game';
@@ -85,6 +86,7 @@ export default function HomeScreen() {
     setSheet(null);
     setPlayerColor(null);
     clearSelection();
+    useAnalysisStore.getState().resetLog();
     setGameState(createInitialState(localTimer));
     router.push({ pathname: '/(game)/game', params: { mode: 'local', roomCode: '' } });
   }
@@ -93,6 +95,7 @@ export default function HomeScreen() {
     setSheet(null);
     setPlayerColor(computerColor);
     clearSelection();
+    useAnalysisStore.getState().resetLog();
     setGameState(createInitialState(0));
     router.push({
       pathname: '/(game)/game',

@@ -72,6 +72,10 @@ export function BoardComponent({ onSquarePress, flashError = false }: Props) {
                 position={{ row: dataRow, col }}
                 isHighlighted={highlightedSquares.some((s) => s.row === dataRow && s.col === col)}
                 onPress={() => handlePress({ row: dataRow, col })}
+                // Chess-style coordinates: file letters a–i along Red's starting
+                // row (row 0), rank numbers 1–9 (bottom→top) down the left column.
+                fileLabel={dataRow === 0 ? String.fromCharCode(97 + col) : undefined}
+                rankLabel={col === 0 ? String(9 - dataRow) : undefined}
               />
             ))}
           </View>
