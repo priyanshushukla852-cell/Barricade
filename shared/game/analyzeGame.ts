@@ -73,6 +73,17 @@ export interface GameAnalysis {
 const ANALYSIS_DEPTH = 4;
 const ANALYSIS_BUDGET_MS = 1200;
 
+// Terminal (win/loss) positions score ±10000 in the engine, so a single move
+// that walks into a forced loss produces a raw delta of ~10000 — enough to
+// nuke the accuracy average to 0% on its own. Cap the delta at a value that
+// is still unambiguously a blunder (>2× the blunder threshold) but stays on
+// the same scale as ordinary positional deltas.
+const DELTA_CAP = 10;
+
+// The eval sparkline shows relative advantage; mate-scale scores (±10000)
+// would flatten every other bar to invisibility, so clamp for display.
+const EVAL_DISPLAY_CLAMP = 12;
+
 // Thresholds are in the same units as getComputerMove's evaluate() score
 // (roughly: 2 points per square of BFS-distance swing). Empirically chosen,
 // not derived from a calibrated model — tune here if grading feels off.
@@ -136,7 +147,7 @@ export async function analyzeGameAsync(
     const { action, color } = entry;
 
     const evalResult = evaluateMove(state, action, ANALYSIS_DEPTH, ANALYSIS_BUDGET_MS);
-    const delta = Math.max(0, evalResult.bestScore - evalResult.actualScore);
+    const delta = Math.min(DELTA_CAP, Math.max(0, evalResult.bestScore - evalResult.actualScore));
     const classification = classify(delta);
 
     deltaSum[color] += delta;
@@ -169,7 +180,10 @@ export async function analyzeGameAsync(
       bestNotation,
       delta,
       classification,
-      redPerspectiveEval: color === 'red' ? evalResult.actualScore : -evalResult.actualScore,
+      redPerspectiveEval: Math.max(
+        -EVAL_DISPLAY_CLAMP,
+        Math.min(EVAL_DISPLAY_CLAMP, color === 'red' ? evalResult.actualScore : -evalResult.actualScore),
+      ),
     };
     moves.push(analyzed);
 

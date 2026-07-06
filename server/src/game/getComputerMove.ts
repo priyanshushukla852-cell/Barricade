@@ -24,8 +24,11 @@ function bfsDistance(walls: Edge[], from: Position, targetRow: number): number {
   const visited = new Uint8Array(81);
   visited[from.row * 9 + from.col] = 1;
   const queue: Array<{ pos: Position; dist: number }> = [{ pos: from, dist: 0 }];
-  while (queue.length > 0) {
-    const { pos, dist } = queue.shift()!;
+  // Index-pointer queue instead of shift(): this runs at every search leaf,
+  // so O(1) dequeue matters.
+  let head = 0;
+  while (head < queue.length) {
+    const { pos, dist } = queue[head++];
     for (const dir of DIRS) {
       const next = getAdjacentSquare(pos, dir);
       if (!next) continue;
@@ -51,10 +54,11 @@ function bfsPath(walls: Edge[], from: Position, targetRow: number): Position[] |
   posMap.set(fromKey, from);
   const queue: Position[] = [from];
   let goalKey: number | null = null;
+  let head = 0;
 
   outer:
-  while (queue.length > 0) {
-    const pos = queue.shift()!;
+  while (head < queue.length) {
+    const pos = queue[head++];
     const posKey = pos.row * 9 + pos.col;
     for (const dir of DIRS) {
       const next = getAdjacentSquare(pos, dir);
@@ -287,6 +291,16 @@ function searchWallCandidates(state: GameState): Edge[] {
   return scored.slice(0, MAX_WALL_CANDIDATES).map(s => s.edge);
 }
 
+// Thrown (as a pre-allocated sentinel — no per-throw stack capture) when the
+// search deadline expires mid-tree. The caller must discard the ENTIRE
+// in-flight depth round: a partially-searched tree yields scores from mixed
+// depths, which are not comparable with each other. Silently truncating
+// instead of throwing was the root cause of the "hard AI shuffles backwards
+// and never places walls on slow phones" bug — on a slow device the budget
+// expired inside the first root action's subtree, so only that action (the
+// first getValidMoves direction, 'up' = backwards for red) ever got scored.
+const SEARCH_TIMEOUT = new Error('search deadline exceeded');
+
 function minimax(
   state: GameState,
   depth: number,
@@ -301,18 +315,13 @@ function minimax(
     return winner === aiColor ? 10000 + depth : -(10000 + depth);
   }
   if (depth === 0) return evaluate(state, aiColor);
+  if (Date.now() >= deadline) throw SEARCH_TIMEOUT;
 
   const isMax = state.currentTurn === aiColor;
   let best = isMax ? -Infinity : Infinity;
 
-  // Fix #7 / #9: deadline checked at the start of each iteration inside the loops,
-  // not as an early-return at the top of the node. This prevents mixing full-depth
-  // and shallow evaluate() scores in the same alpha-beta pass (which corrupts pruning),
-  // while still bounding total search time and preventing ANR.
-
   // ── Evaluate move actions (including deflected jumps) ───────────────────
   for (const dir of getValidMoves(state)) {
-    if (Date.now() >= deadline) break;
     let next: GameState;
     try { next = applyMove(state, dir); } catch { continue; }
     const score = minimax(next, depth - 1, alpha, beta, aiColor, deadline);
@@ -326,7 +335,6 @@ function minimax(
     if (beta <= alpha) break;
   }
   for (const dj of getDeflectedJumps(state)) {
-    if (Date.now() >= deadline) break;
     let next: GameState;
     try { next = applyMove(state, dj.jumpDir, dj.landPos); } catch { continue; }
     const score = minimax(next, depth - 1, alpha, beta, aiColor, deadline);
@@ -343,7 +351,6 @@ function minimax(
   // ── Evaluate wall actions (skip if already cut off by alpha-beta) ────────
   if (beta > alpha) {
     for (const edge of searchWallCandidates(state)) {
-      if (Date.now() >= deadline) break;
       let next: GameState;
       try { next = applyWall(state, edge); } catch { continue; }
       const score = minimax(next, depth - 1, alpha, beta, aiColor, deadline);
@@ -456,9 +463,11 @@ function resolvePathMove(
   return validDirs.length > 0 ? { type: 'move', direction: validDirs[0] } : null;
 }
 
-function mediumMove(state: GameState): ComputerAction {
+const MEDIUM_BUDGET_MS = 700; // UI adds ~300ms delay = ~1s total
+
+function mediumMove(state: GameState, budgetMs: number = MEDIUM_BUDGET_MS): ComputerAction {
   const computer = state.currentTurn;
-  const deadline = Date.now() + 700; // 700ms compute budget; UI adds ~300ms delay = ~1s total
+  const deadline = Date.now() + budgetMs;
 
   // Seize any immediate win first — both regular and deflected jumps.
   for (const dir of getValidMoves(state)) {
@@ -482,37 +491,43 @@ function mediumMove(state: GameState): ComputerAction {
   const myPath = bfsPath(state.placedWalls, myPos, myGoalRow);
   const committedMove = resolvePathMove(state, computer, myPath, myGoalRow);
 
-  // Strategic wall decision: use minimax to compare the committed path move against
-  // each wall candidate. Place a wall only when it scores strictly better, meaning it
-  // either blocks the opponent more effectively or protects our path from being cut.
+  // Strategic wall decision: compare the committed path move against each wall
+  // candidate, all scored together via iterative deepening so the scores are
+  // always from the same search depth (comparable on any device speed). Place
+  // a wall only when it scores strictly better than committing to the path.
   const wallEdges = mediumWallCandidates(state, computer);
 
-  if (wallEdges.length > 0) {
-    // Score the committed move once as the baseline.
-    let committedScore = -Infinity;
-    if (committedMove?.type === 'move') {
+  if (wallEdges.length > 0 && committedMove) {
+    const rootActions: RootAction[] = [];
+    if (committedMove.type === 'move') {
       try {
-        const ns = applyMove(state, committedMove.direction, committedMove.landingOverride);
-        committedScore = minimax(ns, SEARCH_DEPTH - 1, -Infinity, Infinity, computer, deadline);
+        rootActions.push({
+          action: committedMove,
+          next: applyMove(state, committedMove.direction, committedMove.landingOverride),
+        });
       } catch { /* skip */ }
     }
-
-    // A wall wins only if it scores strictly higher than committing to the path.
-    let bestWall: Edge | null = null;
-    let bestWallScore = committedScore;
-
     for (const edge of wallEdges) {
-      if (Date.now() >= deadline) break;
-      let next: GameState;
-      try { next = applyWall(state, edge); } catch { continue; }
-      const score = minimax(next, SEARCH_DEPTH - 1, -Infinity, Infinity, computer, deadline);
-      if (score > bestWallScore) {
-        bestWallScore = score;
-        bestWall = edge;
-      }
+      try { rootActions.push({ action: { type: 'wall', edge }, next: applyWall(state, edge) }); }
+      catch { /* skip */ }
     }
 
-    if (bestWall) return { type: 'wall', edge: bestWall };
+    if (rootActions.length > 1) {
+      const scored = scoreActionsIteratively(rootActions, computer, SEARCH_DEPTH, deadline);
+      const committedScore =
+        scored.find((s) => actionsEqual(s.action, committedMove))?.score ?? -Infinity;
+
+      // A wall wins only if it scores strictly higher than committing to the path.
+      let bestWall: ComputerAction | null = null;
+      let bestWallScore = committedScore;
+      for (const s of scored) {
+        if (s.action.type === 'wall' && s.score > bestWallScore) {
+          bestWallScore = s.score;
+          bestWall = s.action;
+        }
+      }
+      if (bestWall) return bestWall;
+    }
   }
 
   return committedMove ?? { type: 'move', direction: getValidMoves(state)[0] ?? 'up' };
@@ -521,7 +536,9 @@ function mediumMove(state: GameState): ComputerAction {
 // ─── Hard: deeper, full-root minimax ─────────────────────────────────────────
 //
 // Differences from medium that make it much stronger:
-// - Depth 5 search (vs 4) with a 1500ms compute budget (vs 700ms).
+// - Depth 5 search (vs 4) with a 1500ms compute budget (vs 700ms), reached via
+//   iterative deepening — on a slow device it plays the deepest depth that
+//   fully completed within budget rather than a corrupted partial search.
 // - EVERY root action — all moves, all deflected jumps, and the top wall
 //   candidates — is scored by minimax uniformly. Medium only compares walls
 //   against the single committed-path move, so it never notices when a
@@ -553,18 +570,12 @@ function actionsEqual(a: ComputerAction, b: ComputerAction): boolean {
   return false;
 }
 
-// Enumerates every root action (all moves, all deflected jumps, up to
-// maxRootWalls wall candidates) and scores each via minimax from aiColor's
-// perspective. Shared by hardMove (which keeps the best) and evaluateMove
-// (analysis, which needs the full ranked list to grade a specific action).
-function computeRootScores(
-  state: GameState,
-  aiColor: PieceColor,
-  depth: number,
-  deadline: number,
-  maxRootWalls: number,
-): { action: ComputerAction; score: number }[] {
-  type RootAction = { action: ComputerAction; next: GameState };
+type RootAction = { action: ComputerAction; next: GameState };
+type ScoredAction = { action: ComputerAction; score: number };
+
+// Enumerates every root action: all moves, all deflected jumps, and up to
+// maxRootWalls wall candidates. Shared by hardMove and evaluateMove (analysis).
+function enumerateRootActions(state: GameState, maxRootWalls: number): RootAction[] {
   const rootActions: RootAction[] = [];
 
   for (const dir of getValidMoves(state)) {
@@ -584,17 +595,67 @@ function computeRootScores(
     catch { /* skip */ }
   }
 
-  const scored: { action: ComputerAction; score: number }[] = [];
-  for (const { action, next } of rootActions) {
-    if (scored.length > 0 && Date.now() >= deadline) break;
-    scored.push({ action, score: minimax(next, depth - 1, -Infinity, Infinity, aiColor, deadline) });
-  }
-  return scored;
+  return rootActions;
 }
 
-function hardMove(state: GameState): ComputerAction {
+// Terminal-aware static score of a resulting position — the depth-1 baseline.
+// Runs without a deadline, so every root action ALWAYS has at least one score
+// and all baseline scores are mutually comparable.
+function staticScore(next: GameState, aiColor: PieceColor): number {
+  const winner = checkWinner(next);
+  if (winner !== null) return winner === aiColor ? 10000 : -10000;
+  return evaluate(next, aiColor);
+}
+
+// Iterative deepening: score EVERY root action at depth 2, then 3, … up to
+// maxDepth, keeping only the deepest round that finished for all actions
+// before the deadline. This is the fix for the truncated-search bug: scores
+// within a round are always from the same depth (comparable), and a round the
+// deadline interrupts is discarded wholesale rather than half-trusted. On a
+// fast device the AI reaches full depth; on a slow phone it gracefully plays
+// the deepest complete search instead of degenerating to its first legal move.
+function scoreActionsIteratively(
+  rootActions: RootAction[],
+  aiColor: PieceColor,
+  maxDepth: number,
+  deadline: number,
+): ScoredAction[] {
+  let completed: ScoredAction[] = rootActions.map(({ action, next }) => ({
+    action,
+    score: staticScore(next, aiColor),
+  }));
+
+  for (let d = 2; d <= maxDepth; d++) {
+    const round: ScoredAction[] = [];
+    try {
+      for (const { action, next } of rootActions) {
+        round.push({ action, score: minimax(next, d - 1, -Infinity, Infinity, aiColor, deadline) });
+      }
+    } catch (err) {
+      if (err === SEARCH_TIMEOUT) return completed;
+      throw err;
+    }
+    completed = round;
+  }
+  return completed;
+}
+
+// Enumerate + iteratively score all root actions from aiColor's perspective.
+// Shared by hardMove (which keeps the best) and evaluateMove (analysis, which
+// needs the full ranked list to grade a specific action).
+function computeRootScores(
+  state: GameState,
+  aiColor: PieceColor,
+  depth: number,
+  deadline: number,
+  maxRootWalls: number,
+): ScoredAction[] {
+  return scoreActionsIteratively(enumerateRootActions(state, maxRootWalls), aiColor, depth, deadline);
+}
+
+function hardMove(state: GameState, budgetMs: number = HARD_BUDGET_MS): ComputerAction {
   const computer = state.currentTurn;
-  const deadline = Date.now() + HARD_BUDGET_MS;
+  const deadline = Date.now() + budgetMs;
 
   // Seize any immediate win first — both regular and deflected jumps.
   for (const dir of getValidMoves(state)) {
@@ -630,9 +691,16 @@ function hardMove(state: GameState): ComputerAction {
   return best ?? committedMove ?? { type: 'move', direction: getValidMoves(state)[0] ?? 'up' };
 }
 
-export function getComputerMove(state: GameState, difficulty: AiDifficulty): ComputerAction {
-  if (difficulty === 'hard') return hardMove(state);
-  if (difficulty === 'medium') return mediumMove(state);
+// opts.budgetMs overrides the difficulty's default compute budget — used by
+// tests to simulate slow devices (a starved budget must degrade the search
+// depth gracefully, never the move quality floor).
+export function getComputerMove(
+  state: GameState,
+  difficulty: AiDifficulty,
+  opts?: { budgetMs?: number },
+): ComputerAction {
+  if (difficulty === 'hard') return hardMove(state, opts?.budgetMs ?? HARD_BUDGET_MS);
+  if (difficulty === 'medium') return mediumMove(state, opts?.budgetMs ?? MEDIUM_BUDGET_MS);
   return easyMove(state);
 }
 
@@ -666,7 +734,22 @@ export function evaluateMove(
 ): PositionEvaluation {
   const aiColor = state.currentTurn;
   const deadline = Date.now() + budgetMs;
-  const scored = computeRootScores(state, aiColor, depth, deadline, ANALYSIS_MAX_ROOT_WALLS);
+
+  // Append the played action to the candidate set if it isn't already in it
+  // (e.g. a wall outside the top-K), so it gets scored inside the SAME
+  // iterative-deepening rounds — its grade is always depth-consistent with
+  // the candidates it's compared against.
+  const rootActions = enumerateRootActions(state, ANALYSIS_MAX_ROOT_WALLS);
+  if (!rootActions.some((ra) => actionsEqual(ra.action, actualAction))) {
+    try {
+      const next = actualAction.type === 'move'
+        ? applyMove(state, actualAction.direction, actualAction.landingOverride)
+        : applyWall(state, actualAction.edge);
+      rootActions.push({ action: actualAction, next });
+    } catch { /* illegal log entry — graded as bestScore below */ }
+  }
+
+  const scored = scoreActionsIteratively(rootActions, aiColor, depth, deadline);
 
   let bestScore = -Infinity;
   let bestAction: ComputerAction | null = null;
@@ -674,17 +757,7 @@ export function evaluateMove(
     if (score > bestScore) { bestScore = score; bestAction = action; }
   }
 
-  let actualScore = scored.find((s) => actionsEqual(s.action, actualAction))?.score;
-  if (actualScore === undefined) {
-    try {
-      const next = actualAction.type === 'move'
-        ? applyMove(state, actualAction.direction, actualAction.landingOverride)
-        : applyWall(state, actualAction.edge);
-      actualScore = minimax(next, depth - 1, -Infinity, Infinity, aiColor, deadline);
-    } catch {
-      actualScore = bestScore; // shouldn't happen — the action was legal when it was played
-    }
-  }
+  const actualScore = scored.find((s) => actionsEqual(s.action, actualAction))?.score ?? bestScore;
   if (bestAction === null) { bestAction = actualAction; bestScore = actualScore; }
 
   return { bestAction, bestScore, actualScore };
