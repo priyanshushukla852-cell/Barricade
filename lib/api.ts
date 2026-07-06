@@ -31,6 +31,12 @@ export async function apiFetch(path: string, opts: ApiOptions = {}): Promise<Res
         method,
         headers: {
           'Content-Type': 'application/json',
+          // Don't keep-alive: OkHttp pools sockets for ~5min but Railway's
+          // edge proxy closes idle ones much sooner, so a pooled socket is
+          // often already dead → instant "Network request failed" (and the
+          // retry grabs the next dead socket from the same pool). Our REST
+          // calls are rare enough that a fresh connection per call is cheap.
+          Connection: 'close',
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: body !== undefined ? JSON.stringify(body) : undefined,
