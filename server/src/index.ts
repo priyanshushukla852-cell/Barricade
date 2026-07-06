@@ -40,11 +40,12 @@ const allowedOrigins = IS_PROD
   : ['http://localhost:3001', 'http://localhost:8081'];
 
 const app = express();
-// Railway terminates TLS at its proxy and forwards with X-Forwarded-For.
-// Without this, req.ip is the proxy's address for EVERY request, so all
-// clients share the same rate-limit buckets (120 req/15min for the entire
-// userbase) instead of getting per-IP limits.
-app.set('trust proxy', 1);
+// Railway forwards through TWO proxy hops (edge node → internal LB), so the
+// X-Forwarded-For chain is "client, edge-node". trust proxy must be 2 to
+// resolve req.ip to the real client; with 1 it resolves to the edge node,
+// so all users share a handful of per-edge rate-limit buckets (verified via
+// /health ip/xff echo: ip was the edge address, not the client).
+app.set('trust proxy', 2);
 const httpServer = createServer(app);
 
 // Socket.IO: keep permissive for mobile (React Native WebSocket doesn't send
