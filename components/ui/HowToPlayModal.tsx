@@ -15,7 +15,10 @@ export function HowToPlayModal({ visible, onClose }: HowToPlayModalProps) {
       <Pressable style={styles.overlay} onPress={onClose}>
         <Pressable style={styles.card} onPress={() => {}}>
           <Text style={styles.title}>How to Play</Text>
-          <ScrollView style={styles.list} showsVerticalScrollIndicator={false}>
+          <Pressable style={styles.closeX} onPress={onClose} hitSlop={12}>
+            <Text style={styles.closeXText}>✕</Text>
+          </Pressable>
+          <ScrollView style={styles.list} showsVerticalScrollIndicator={true}>
             {RULES.map((rule, i) => (
               <View key={rule.title} style={styles.row}>
                 <View style={styles.numberWrap}>
@@ -65,7 +68,25 @@ const styles = StyleSheet.create({
   },
   list: {
     marginBottom: 14,
+    // RN defaults flexShrink to 0, so without this the ScrollView renders at
+    // full content height, overflowing the card's maxHeight — the tail rules
+    // and the "Got it" button get clipped AND the list can't scroll (the
+    // ScrollView believes it already shows everything).
+    flexGrow: 0,
+    flexShrink: 1,
   },
+  closeX: {
+    position: 'absolute',
+    top: 18,
+    right: 18,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: '#EEE6D8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeXText: { fontSize: 13, fontWeight: '800', color: '#4A3728' },
   row: {
     flexDirection: 'row',
     alignItems: 'flex-start',

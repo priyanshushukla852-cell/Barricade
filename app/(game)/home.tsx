@@ -17,6 +17,7 @@ import { useGameStore } from '../../store/gameStore';
 import { useAnalysisStore } from '../../store/analysisStore';
 import { apiFetch } from '../../lib/api';
 import { HowToPlayModal } from '../../components/ui/HowToPlayModal';
+import { InviteButton } from '../../components/ui/InviteButton';
 import { createInitialState } from '@shared/game';
 import type { AiDifficulty } from '@shared/game';
 import type { PieceColor, TimerOption } from '@shared/types';
@@ -235,10 +236,14 @@ export default function HomeScreen() {
         </View>
       </View>
 
-      {/* Rules link */}
-      <Pressable style={styles.rulesBtn} onPress={() => router.push('/(game)/rules')}>
-        <Text style={styles.rulesText}>How to play</Text>
-      </Pressable>
+      {/* Footer links */}
+      <View style={styles.footerRow}>
+        <Pressable style={styles.rulesBtn} onPress={() => router.push('/(game)/rules')}>
+          <Text style={styles.rulesText}>How to play</Text>
+        </Pressable>
+        <Text style={styles.footerDot}>·</Text>
+        <InviteButton variant="link" label="Invite friends" />
+      </View>
 
       {/* Setup Sheet */}
       <Modal
@@ -410,6 +415,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   error: { color: '#EE2222', fontSize: 13, textAlign: 'center' },
+  footerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  footerDot: { fontSize: 14, color: '#AAA', fontWeight: '600' },
   rulesBtn: {
     alignItems: 'center',
     paddingVertical: 16,

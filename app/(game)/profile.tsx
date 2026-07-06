@@ -13,6 +13,7 @@ import { router } from 'expo-router';
 import { useAuthStore } from '../../store/authStore';
 import { updateNickname } from '../../hooks/useAuth';
 import { apiFetch } from '../../lib/api';
+import { InviteButton } from '../../components/ui/InviteButton';
 
 interface HistoryEntry {
   outcome: 'win' | 'loss';
@@ -215,6 +216,8 @@ export default function ProfileScreen() {
             </View>
           </View>
 
+          <InviteButton label="Invite Friends" style={styles.inviteBtn} />
+
           {/* History */}
           {history.length > 0 ? (
             <>
@@ -322,6 +325,7 @@ const styles = StyleSheet.create({
   saveError: { color: '#EE2222', fontSize: 12, marginTop: -8 },
   ratingBig: { fontSize: 18, fontWeight: '700', color: '#888' },
 
+  inviteBtn: { marginHorizontal: 24, marginTop: 16 },
   statsRow: {
     flexDirection: 'row',
     marginHorizontal: 24,

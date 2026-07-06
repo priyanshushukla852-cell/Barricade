@@ -5,6 +5,7 @@ import { socket } from '../../lib/socketClient';
 import { emit } from '../../hooks/useSocket';
 import { useGameStore } from '../../store/gameStore';
 import { useAnalysisStore } from '../../store/analysisStore';
+import { InviteButton } from '../../components/ui/InviteButton';
 import { createInitialState } from '@shared/game';
 import type { PieceColor, TimerOption } from '@shared/types';
 
@@ -153,6 +154,10 @@ export default function ResultScreen() {
   const rematchDisabled = rematchState === 'waiting' || rematchState === 'starting' || rematchState === 'expired';
   const rematchHighlighted = rematchState === 'opponent_wants';
 
+  // Invite lands best right after a win. Local games have no playerColor —
+  // the winner is holding the phone, so show it there too.
+  const playerWon = playerColor === null || winner === playerColor;
+
   const subtitle = getSubtitle();
 
   return (
@@ -194,6 +199,8 @@ export default function ResultScreen() {
               <Text style={styles.btnSecondaryText}>Analyze Game</Text>
             </Pressable>
           )}
+
+          {playerWon && <InviteButton label="Challenge a Friend" />}
 
           <Pressable
             style={[styles.btn, styles.btnSecondary]}
