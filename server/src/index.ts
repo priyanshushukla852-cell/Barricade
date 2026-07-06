@@ -40,6 +40,11 @@ const allowedOrigins = IS_PROD
   : ['http://localhost:3001', 'http://localhost:8081'];
 
 const app = express();
+// Railway terminates TLS at its proxy and forwards with X-Forwarded-For.
+// Without this, req.ip is the proxy's address for EVERY request, so all
+// clients share the same rate-limit buckets (120 req/15min for the entire
+// userbase) instead of getting per-IP limits.
+app.set('trust proxy', 1);
 const httpServer = createServer(app);
 
 // Socket.IO: keep permissive for mobile (React Native WebSocket doesn't send
@@ -90,6 +95,13 @@ const lobbyCreateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many rooms created, please try again later.' },
+});
+
+// Unauthenticated, unlimited liveness probe — lets Railway health-check the
+// service (zero-downtime deploy swaps) and lets us distinguish "server down"
+// from "client can't reach the server" when debugging connectivity reports.
+app.get('/health', (_req, res) => {
+  res.json({ ok: true, uptime: Math.round(process.uptime()) });
 });
 
 app.use(express.json());
