@@ -79,19 +79,23 @@ app.use(cors({
   methods: ['GET', 'POST'],
 }));
 
-// General rate limit: 120 requests per 15 minutes per IP.
+// General rate limit — per IP. Generous on purpose: mobile carriers put
+// hundreds of users behind one CGNAT IP, so a per-IP bucket is effectively
+// shared by strangers. This is a DoS backstop, not a usage quota.
 const generalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 120,
+  max: 1200,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later.' },
 });
 
-// Stricter limit for lobby creation to prevent room spam.
+// Lobby creation cap — also a DoS backstop only. Real spam protection is in
+// roomManager (idempotent create reuses the host's unstarted room + MAX_ROOMS
+// cap), so repeated creates by one user don't mint new rooms anyway.
 const lobbyCreateLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
-  max: 20,
+  max: 240,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many rooms created, please try again later.' },
@@ -100,8 +104,16 @@ const lobbyCreateLimiter = rateLimit({
 // Unauthenticated, unlimited liveness probe — lets Railway health-check the
 // service (zero-downtime deploy swaps) and lets us distinguish "server down"
 // from "client can't reach the server" when debugging connectivity reports.
-app.get('/health', (_req, res) => {
-  res.json({ ok: true, uptime: Math.round(process.uptime()) });
+app.get('/health', (req, res) => {
+  res.json({
+    ok: true,
+    uptime: Math.round(process.uptime()),
+    // Diagnostic: the IP the rate limiter keys on, plus the raw forwarded
+    // chain. If `ip` is a Railway-internal/edge address rather than the real
+    // client IP, trust proxy is misconfigured and users share limit buckets.
+    ip: req.ip,
+    xff: req.headers['x-forwarded-for'] ?? null,
+  });
 });
 
 app.use(express.json());
