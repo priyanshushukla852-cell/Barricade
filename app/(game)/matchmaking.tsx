@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { router } from 'expo-router';
+import * as Sentry from '@sentry/react-native';
 import { socket } from '../../lib/socketClient';
 import { emit } from '../../hooks/useSocket';
 import { useAuthStore } from '../../store/authStore';
@@ -63,8 +64,16 @@ export default function MatchmakingScreen() {
     }
 
     // Auth failure / unreachable server surfaces as connect_error (not 'error').
-    function onConnectError() {
+    // Previously this discarded the actual reason, so every failure looked
+    // identical ("Connection problem") whether caused by a bad auth token, a
+    // blocked WebSocket upgrade, a DNS failure, or a timeout — no way to tell
+    // which from a bug report. Capture it so the real cause is visible.
+    function onConnectError(err: Error & { description?: unknown; type?: string }) {
       setConnectionError(true);
+      Sentry.captureException(err, {
+        tags: { socketTransport: socket.io.engine?.transport?.name ?? 'unknown' },
+        extra: { message: err.message, type: err.type, description: err.description },
+      });
     }
 
     socket.on('matched', onMatched);
