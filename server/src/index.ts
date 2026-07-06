@@ -117,6 +117,23 @@ app.get('/health', (req, res) => {
   });
 });
 
+// Minimal request log: there was previously NO logging of a request simply
+// arriving (only deep error-path logger.error calls), so Railway's logs could
+// never answer "did the client's request even reach the server?" — the exact
+// question needed to diagnose intermittent client-side "network request
+// failed" reports. Logs on completion (not just errors) so a request that
+// arrives and succeeds is visible too, not just failures.
+app.use((req, res, next) => {
+  const start = Date.now();
+  res.on('finish', () => {
+    logger.info(
+      { method: req.method, path: req.path, status: res.statusCode, ms: Date.now() - start, ip: req.ip },
+      'request',
+    );
+  });
+  next();
+});
+
 app.use(express.json());
 app.use(generalLimiter);
 app.use('/lobby/create', lobbyCreateLimiter);
