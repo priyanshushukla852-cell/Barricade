@@ -19,7 +19,11 @@ type ApiOptions = {
  * responses (4xx/5xx) are NOT retried — they're returned for the caller to handle.
  */
 export async function apiFetch(path: string, opts: ApiOptions = {}): Promise<Response> {
-  const { method = 'GET', body, retries = 2, timeoutMs = 15000 } = opts;
+  // 5 attempts with exponential backoff (~7s worst-case window): transient
+  // DNS failures (flaky carrier Private-DNS resolvers) outlast a short retry
+  // burst, but one successful resolve is cached by the OS for the record's
+  // TTL — so the goal is simply to straddle the blip until a resolve lands.
+  const { method = 'GET', body, retries = 4, timeoutMs = 15000 } = opts;
   const token = useAuthStore.getState().token;
 
   let lastErr: unknown;
@@ -47,9 +51,36 @@ export async function apiFetch(path: string, opts: ApiOptions = {}): Promise<Res
     } catch (err) {
       clearTimeout(timer);
       lastErr = err;
-      // Back off briefly before retrying a transient failure.
-      if (attempt < retries) await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+      // Exponential backoff before retrying a transient failure: 0.4/0.8/1.6/3.2s.
+      if (attempt < retries) await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
     }
   }
   throw lastErr;
+}
+
+/**
+ * Fire-and-forget connectivity warm-up, called once when the app reaches the
+ * home screen. Retries a cheap unauthenticated /health GET until one succeeds
+ * (up to ~30s). The point isn't the response — it's that the first successful
+ * request populates the OS DNS cache and validates the route, so the user's
+ * first real action (create room, load profile) doesn't eat the DNS blip.
+ */
+let warmedUp = false;
+export function warmUpApi(): void {
+  if (warmedUp) return;
+  warmedUp = true;
+  (async () => {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      try {
+        await fetch(`${SERVER_URL}/health`, { signal: controller.signal });
+        clearTimeout(timer);
+        return; // route + DNS confirmed working
+      } catch {
+        clearTimeout(timer);
+        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      }
+    }
+  })();
 }

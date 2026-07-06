@@ -15,7 +15,7 @@ import { signOut } from '../../hooks/useAuth';
 import { useAuthStore } from '../../store/authStore';
 import { useGameStore } from '../../store/gameStore';
 import { useAnalysisStore } from '../../store/analysisStore';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, warmUpApi } from '../../lib/api';
 import { HowToPlayModal } from '../../components/ui/HowToPlayModal';
 import { InviteButton } from '../../components/ui/InviteButton';
 import { createInitialState } from '@shared/game';
@@ -42,6 +42,10 @@ export default function HomeScreen() {
   const setGameState = useGameStore((s) => s.setGameState);
   const setPlayerColor = useGameStore((s) => s.setPlayerColor);
   const clearSelection = useGameStore((s) => s.clearSelection);
+
+  // Warm the network path (DNS cache + route) as soon as the user lands here,
+  // so their first real action doesn't absorb a transient resolver failure.
+  useEffect(() => { warmUpApi(); }, []);
 
   useEffect(() => {
     if (!userId) return;
