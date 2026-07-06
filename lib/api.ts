@@ -1,3 +1,4 @@
+import * as Sentry from '@sentry/react-native';
 import { useAuthStore } from '../store/authStore';
 
 const SERVER_URL = process.env.EXPO_PUBLIC_SERVER_URL ?? 'http://localhost:3001';
@@ -51,10 +52,23 @@ export async function apiFetch(path: string, opts: ApiOptions = {}): Promise<Res
     } catch (err) {
       clearTimeout(timer);
       lastErr = err;
+      Sentry.addBreadcrumb({
+        category: 'apiFetch',
+        message: `attempt ${attempt + 1}/${retries + 1} failed: ${path}`,
+        level: 'warning',
+        data: { path, method, errName: err instanceof Error ? err.name : typeof err },
+      });
       // Exponential backoff before retrying a transient failure: 0.4/0.8/1.6/3.2s.
       if (attempt < retries) await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
     }
   }
+  // Every attempt failed. Previously this error only ever reached a UI state
+  // variable (setCreateError) and vanished — nothing was logged or reported,
+  // so "Network request failed" reports had no exception detail to diagnose
+  // from (confirmed via a live logcat capture that showed nothing, because
+  // there was truly nothing to show). Report with the retry breadcrumbs
+  // attached so the real underlying error class/message is visible in Sentry.
+  Sentry.captureException(lastErr, { tags: { apiPath: path }, extra: { retries, timeoutMs } });
   throw lastErr;
 }
 
