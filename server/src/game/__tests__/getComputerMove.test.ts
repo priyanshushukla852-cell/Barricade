@@ -119,3 +119,75 @@ describe('starved compute budget (slow device simulation)', () => {
     expect(winner).not.toBeNull(); // game must actually finish inside the cap
   }, 60000);
 });
+
+// Regression tests for the "burns all walls, then oscillates helplessly"
+// failure seen in a real game: hard spent all 10 walls without ever cutting
+// the opponent's actual route, then had nothing left when the opponent found
+// a clear path and shuffled between the same two squares for 15+ turns while
+// the opponent walked in unopposed.
+describe('wall reservation (hard must always keep 1-2 walls unless forced)', () => {
+  it('reserves its last wall when the opponent is not close to winning', () => {
+    const state: GameState = {
+      ...createInitialState(5),
+      redPosition: { row: 4, col: 4 },
+      bluePosition: { row: 8, col: 4 }, // blue at its own start — far from goal
+      redWallsRemaining: 1,
+      blueWallsRemaining: 3,
+      currentTurn: 'red',
+    };
+    const action = getComputerMove(state, 'hard');
+    expect(action.type).not.toBe('wall');
+  });
+
+  it('still spends its LAST wall when the opponent is genuinely about to win', () => {
+    const state: GameState = {
+      ...createInitialState(5),
+      redPosition: { row: 4, col: 4 }, // too far to stop blue by moving
+      bluePosition: { row: 1, col: 4 }, // one step from its goal (row 0)
+      redWallsRemaining: 1,
+      blueWallsRemaining: 3,
+      currentTurn: 'red',
+    };
+    const action = getComputerMove(state, 'hard');
+    expect(action.type).toBe('wall');
+  });
+});
+
+// Regression test for the multi-turn oscillation itself: getComputerMove has
+// no memory across calls, so a 2-cycle (bounce between the same two squares)
+// can look locally fine every single turn even though it makes zero progress
+// across many turns. Runs a long simulated game and checks that hard's own
+// position never repeats excessively within a short recent window — a loose
+// but effective regression guard against the AI getting stuck shuffling.
+describe('anti-oscillation (hard must not get stuck bouncing between squares)', () => {
+  it('never revisits the same square more than 3 times within its last 6 moves, over a full game', () => {
+    const { getValidMoves } = require('../getValidMoves') as typeof import('../getValidMoves');
+    let state = createInitialState(5);
+    const redPositions: Array<{ row: number; col: number }> = [];
+
+    for (let turn = 0; turn < 100 && !checkWinner(state); turn++) {
+      if (state.currentTurn === 'red') {
+        const action = getComputerMove(state, 'hard');
+        state = action.type === 'move'
+          ? applyMove(state, action.direction, action.landingOverride)
+          : applyWall(state, action.edge);
+        redPositions.push(state.redPosition);
+      } else {
+        const valid = getValidMoves(state);
+        const dir = valid.includes('up') ? 'up' : valid[0];
+        state = applyMove(state, dir);
+      }
+    }
+
+    for (let i = 6; i <= redPositions.length; i++) {
+      const window = redPositions.slice(i - 6, i);
+      const counts = new Map<string, number>();
+      for (const p of window) {
+        const key = `${p.row},${p.col}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      const maxRepeats = Math.max(...counts.values());
+      expect(maxRepeats).toBeLessThanOrEqual(3);
+    }
+  }, 60000);
+});

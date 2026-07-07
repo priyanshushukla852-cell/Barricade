@@ -100,6 +100,18 @@ function wallBlocksPath(edge: Edge, companion: Edge, path: Position[]): boolean 
   return false;
 }
 
+// Like wallBlocksPath, but returns WHERE along the path the cut lands (how
+// many steps of the opponent's current route precede it), or null if the
+// edge doesn't block this path at all. Used to bias wall selection toward
+// cutting deeper into a committed route rather than right at the fork.
+function pathBlockIndex(edge: Edge, companion: Edge, path: Position[]): number | null {
+  for (let i = 0; i < path.length - 1; i++) {
+    const norm = normalizeEdge({ from: path[i], to: path[i + 1] });
+    if (edgesEqual(norm, edge) || edgesEqual(norm, companion)) return i;
+  }
+  return null;
+}
+
 function allWallCandidates(): Edge[] {
   const candidates: Edge[] = [];
   for (let row = 0; row <= 7; row++) {
@@ -233,6 +245,15 @@ function easyMove(state: GameState): ComputerAction {
 const SEARCH_DEPTH = 4;
 const MAX_WALL_CANDIDATES = 8;
 
+// Small tie-break bonus (much smaller than a typical 1+ point tactical score
+// swing) that only matters when candidate walls are otherwise near-equal.
+// Prefers cutting the opponent's path further into their CURRENT committed
+// route over cutting right at the fork — the AI still always takes a
+// necessary block immediately (this never delays or withholds a clearly
+// better block), it just makes the opponent walk further into a route before
+// the door closes, when several blocks are tactically equivalent.
+const PATH_DEPTH_BIAS_WEIGHT = 0.15;
+
 // Evaluation from `aiColor`'s perspective — higher is better.
 // Blocking the opponent (2×) is weighted more than advancing yourself (1×).
 // A small wall-count bonus discourages burning walls wastefully early.
@@ -276,15 +297,18 @@ function searchWallCandidates(state: GameState): Edge[] {
     const companion = getCompanionEdge(edge);
     if (!companion) continue;
     // Cheap filter: ignore walls that don't cut the opponent's current path.
-    if (!wallBlocksPath(edge, companion, oppPath)) continue;
+    const blockIndex = pathBlockIndex(edge, companion, oppPath);
+    if (blockIndex === null) continue;
     // Full validity check (overlap + intersection + path existence).
     if (!isWallPlacementValid(state, edge)) continue;
 
     const hypo = [...state.placedWalls, edge, companion];
     const newOppDist = bfsDistance(hypo, oppPos, oppGoalRow);
     const newMyDist  = bfsDistance(hypo, myPos,  myGoalRow);
-    const score = 2 * (newOppDist - curOppDist) - (newMyDist - curMyDist);
-    if (score > 0) scored.push({ edge, score });
+    const tacticalScore = 2 * (newOppDist - curOppDist) - (newMyDist - curMyDist);
+    if (tacticalScore <= 0) continue;
+    const routeCommitmentBias = PATH_DEPTH_BIAS_WEIGHT * (blockIndex / oppPath.length);
+    scored.push({ edge, score: tacticalScore + routeCommitmentBias });
   }
 
   scored.sort((a, b) => b.score - a.score);
@@ -369,11 +393,20 @@ function minimax(
   return best === (isMax ? -Infinity : Infinity) ? evaluate(state, aiColor) : best;
 }
 
-// How many wall candidates the medium AI will consider, based on walls already spent.
-// 0–4 used  → up to 3 candidates: walls are available, but moves still compete evenly.
-// 5–7 used  → up to 1 candidate, only when opponent is close or meaningfully ahead.
+// How many wall candidates to consider, based on walls already spent. Shared
+// by medium and hard — the emergency-reserve tier (8-9 used) is the important
+// one: it guarantees the AI ALWAYS keeps its last 1-2 walls in hand unless the
+// opponent is genuinely close to winning, rather than trusting a depth-limited
+// search to independently discover that reserving walls matters. A real game
+// showed hard (which previously had no rationing at all) burn all 10 walls by
+// the midgame without ever cutting the opponent's actual route, then have
+// nothing left when the opponent found a clear path — this is the fix.
+// 0–4 used  → up to `limits.earlyMax` candidates: walls are available, but moves still compete evenly.
+// 5–7 used  → up to `limits.midMax` candidates, only when opponent is close or meaningfully ahead.
 // 8–9 used  → emergency only: 1 candidate when opponent is ≤3 squares from winning.
-function mediumWallCandidates(state: GameState, computer: PieceColor): Edge[] {
+interface WallTierLimits { earlyMax: number; midMax: number }
+
+function tieredWallCandidates(state: GameState, computer: PieceColor, limits: WallTierLimits): Edge[] {
   const wallsRemaining = computer === 'red' ? state.redWallsRemaining : state.blueWallsRemaining;
   const wallsUsed = 10 - wallsRemaining;
   if (wallsRemaining === 0) return [];
@@ -384,7 +417,7 @@ function mediumWallCandidates(state: GameState, computer: PieceColor): Edge[] {
   const myGoalRow   = computer === 'red' ? 8 : 0;
 
   if (wallsUsed >= 8) {
-    // Emergency: save last 2 walls for when opponent is almost at the goal.
+    // Emergency: save last 1-2 walls for when opponent is almost at the goal.
     const oppDist = bfsDistance(state.placedWalls, oppPos, oppGoalRow);
     return oppDist <= 3 ? searchWallCandidates(state).slice(0, 1) : [];
   }
@@ -395,13 +428,18 @@ function mediumWallCandidates(state: GameState, computer: PieceColor): Edge[] {
     // Fix #1: also block when opponent is ≤2 steps from winning (even if distances
     // are equal), to prevent losing in a parity race with walls in hand.
     return (oppDist < myDist - 1 || oppDist <= 2)
-      ? searchWallCandidates(state).slice(0, 1)
+      ? searchWallCandidates(state).slice(0, limits.midMax)
       : [];
   }
 
-  // Early game: allow up to 3 candidates so moves still compete.
-  return searchWallCandidates(state).slice(0, 3);
+  // Early game: allow more candidates so moves still compete.
+  return searchWallCandidates(state).slice(0, limits.earlyMax);
 }
+
+const MEDIUM_WALL_TIER_LIMITS: WallTierLimits = { earlyMax: 3, midMax: 1 };
+// Hard keeps the same emergency-reserve guarantee but gets a wider net in the
+// earlier tiers, matching its deeper search's ability to use more candidates well.
+const HARD_WALL_TIER_LIMITS: WallTierLimits = { earlyMax: 5, midMax: 2 };
 
 // Resolves the BFS committed path into a concrete move action.
 // BFS is deterministic for a given board state, so when multiple equal-length
@@ -495,7 +533,7 @@ function mediumMove(state: GameState, budgetMs: number = MEDIUM_BUDGET_MS): Comp
   // candidate, all scored together via iterative deepening so the scores are
   // always from the same search depth (comparable on any device speed). Place
   // a wall only when it scores strictly better than committing to the path.
-  const wallEdges = mediumWallCandidates(state, computer);
+  const wallEdges = tieredWallCandidates(state, computer, MEDIUM_WALL_TIER_LIMITS);
 
   if (wallEdges.length > 0 && committedMove) {
     const rootActions: RootAction[] = [];
@@ -543,16 +581,57 @@ function mediumMove(state: GameState, budgetMs: number = MEDIUM_BUDGET_MS): Comp
 //   candidates — is scored by minimax uniformly. Medium only compares walls
 //   against the single committed-path move, so it never notices when a
 //   non-path move (a sidestep, a defensive retreat) leads to a better line.
-// - No walls-used rationing: wall candidates are always on the table while
-//   walls remain. The search itself decides whether spending one is worth it
-//   (the evaluate() wall-count term is the brake against waste).
+// - Tiered wall reservation (HARD_WALL_TIER_LIMITS): always keeps 1-2 walls
+//   in hand once spending gets deep, unless the opponent is genuinely close
+//   to winning — a depth-5 search still can't see 20+ moves ahead to notice
+//   "I'll need this wall later," so the reserve is enforced explicitly rather
+//   than trusted to emerge from the evaluate() wall-count term alone.
 // - Small tie-break bonus keeps the committed BFS path step preferred among
-//   equal scores, so the AI still never oscillates.
+//   equal scores, and an anti-repetition penalty (below) breaks multi-turn
+//   oscillation loops the search can't see turn-by-turn.
 
 const HARD_SEARCH_DEPTH = 5;
 const HARD_BUDGET_MS = 1500;
 const HARD_MAX_ROOT_WALLS = 6;
 const PATH_TIEBREAK_BONUS = 0.05;
+
+// ─── Anti-oscillation memory (hard only, for now) ────────────────────────────
+//
+// getComputerMove is called fresh every turn with no history, so a 2-cycle
+// (bounce between the same two squares) looks locally fine every single
+// turn — each step is scored from scratch with no memory of "I was just
+// here". This showed up in real play as hard shuffling e8<->d8 for 15+ turns
+// after spending all its walls: with no wall candidates left and a cramped
+// position, two adjacent squares can score equally by the depth-limited
+// heuristic, and nothing stops the AI bouncing between them forever. This
+// tracks each color's own last few squares and penalizes (not forbids — a
+// genuine dead end still needs an escape) landing back on one of them.
+const REPETITION_WINDOW = 6;
+const REPETITION_PENALTY = 3; // >> a typical eval delta, << the 10000 win/loss score
+const recentOwnPositions: Record<PieceColor, Position[]> = { red: [], blue: [] };
+const lastSeenTotalWalls: Record<PieceColor, number> = { red: 20, blue: 20 };
+
+function samePosition(a: Position, b: Position): boolean {
+  return a.row === b.row && a.col === b.col;
+}
+
+// Records the position we're moving FROM this turn, resetting history first
+// if a new game has clearly started (walls only ever decrease within a game,
+// so seeing MORE total walls than last observed means this must be a fresh
+// game/rematch rather than a continuation).
+function updateRepetitionMemory(color: PieceColor, state: GameState, myPos: Position): void {
+  const totalWalls = state.redWallsRemaining + state.blueWallsRemaining;
+  if (totalWalls > lastSeenTotalWalls[color]) recentOwnPositions[color] = [];
+  lastSeenTotalWalls[color] = totalWalls;
+
+  const history = recentOwnPositions[color];
+  history.push(myPos);
+  if (history.length > REPETITION_WINDOW) history.shift();
+}
+
+function repetitionPenalty(color: PieceColor, candidatePos: Position): number {
+  return recentOwnPositions[color].some((p) => samePosition(p, candidatePos)) ? REPETITION_PENALTY : 0;
+}
 
 // Structural equality for two actions — same move direction + landing square,
 // or the same wall edge (order-independent, since edges are always normalized
@@ -571,11 +650,21 @@ function actionsEqual(a: ComputerAction, b: ComputerAction): boolean {
 }
 
 type RootAction = { action: ComputerAction; next: GameState };
-type ScoredAction = { action: ComputerAction; score: number };
+// `next` carries the resulting state alongside each score — hardMove needs
+// the resulting piece position to apply the anti-repetition penalty without
+// re-simulating the action.
+type ScoredAction = { action: ComputerAction; score: number; next: GameState };
 
-// Enumerates every root action: all moves, all deflected jumps, and up to
-// maxRootWalls wall candidates. Shared by hardMove and evaluateMove (analysis).
-function enumerateRootActions(state: GameState, maxRootWalls: number): RootAction[] {
+// Enumerates every root action: all moves, all deflected jumps, and wall
+// candidates. Shared by hardMove and evaluateMove (analysis). `wallCandidates`
+// defaults to the raw top-`maxRootWalls` search candidates (what analysis
+// wants — the full, un-rationed set for fair grading); hardMove passes its
+// own tiered/rationed candidate list explicitly instead.
+function enumerateRootActions(
+  state: GameState,
+  maxRootWalls: number,
+  wallCandidates?: Edge[],
+): RootAction[] {
   const rootActions: RootAction[] = [];
 
   for (const dir of getValidMoves(state)) {
@@ -590,7 +679,8 @@ function enumerateRootActions(state: GameState, maxRootWalls: number): RootActio
       });
     } catch { /* skip */ }
   }
-  for (const edge of searchWallCandidates(state).slice(0, maxRootWalls)) {
+  const walls = wallCandidates ?? searchWallCandidates(state).slice(0, maxRootWalls);
+  for (const edge of walls) {
     try { rootActions.push({ action: { type: 'wall', edge }, next: applyWall(state, edge) }); }
     catch { /* skip */ }
   }
@@ -622,6 +712,7 @@ function scoreActionsIteratively(
 ): ScoredAction[] {
   let completed: ScoredAction[] = rootActions.map(({ action, next }) => ({
     action,
+    next,
     score: staticScore(next, aiColor),
   }));
 
@@ -629,7 +720,7 @@ function scoreActionsIteratively(
     const round: ScoredAction[] = [];
     try {
       for (const { action, next } of rootActions) {
-        round.push({ action, score: minimax(next, d - 1, -Infinity, Infinity, aiColor, deadline) });
+        round.push({ action, next, score: minimax(next, d - 1, -Infinity, Infinity, aiColor, deadline) });
       }
     } catch (err) {
       if (err === SEARCH_TIMEOUT) return completed;
@@ -649,8 +740,9 @@ function computeRootScores(
   depth: number,
   deadline: number,
   maxRootWalls: number,
+  wallCandidates?: Edge[],
 ): ScoredAction[] {
-  return scoreActionsIteratively(enumerateRootActions(state, maxRootWalls), aiColor, depth, deadline);
+  return scoreActionsIteratively(enumerateRootActions(state, maxRootWalls, wallCandidates), aiColor, depth, deadline);
 }
 
 function hardMove(state: GameState, budgetMs: number = HARD_BUDGET_MS): ComputerAction {
@@ -676,15 +768,25 @@ function hardMove(state: GameState, budgetMs: number = HARD_BUDGET_MS): Computer
   const myPath    = bfsPath(state.placedWalls, myPos, myGoalRow);
   const committedMove = resolvePathMove(state, computer, myPath, myGoalRow);
 
-  const scored = computeRootScores(state, computer, HARD_SEARCH_DEPTH, deadline, HARD_MAX_ROOT_WALLS);
+  updateRepetitionMemory(computer, state, myPos);
+
+  const wallCandidates = tieredWallCandidates(state, computer, HARD_WALL_TIER_LIMITS).slice(0, HARD_MAX_ROOT_WALLS);
+  const scored = computeRootScores(state, computer, HARD_SEARCH_DEPTH, deadline, HARD_MAX_ROOT_WALLS, wallCandidates);
 
   // Committed-path tie-break bonus keeps the AI from oscillating between
-  // equal-scoring lines; also acts as the fallback if the deadline is hit
-  // before any root action finishes scoring.
+  // equal-scoring lines at a SINGLE decision point; the repetition penalty
+  // (below) catches the multi-turn cycles the tie-break alone can't, since
+  // each turn is scored fresh with no memory of prior turns. Also acts as
+  // the fallback if the deadline is hit before any root action finishes.
   let best: ComputerAction | null = null;
   let bestScore = -Infinity;
-  for (const { action, score: rawScore } of scored) {
-    const score = committedMove && actionsEqual(action, committedMove) ? rawScore + PATH_TIEBREAK_BONUS : rawScore;
+  for (const { action, score: rawScore, next } of scored) {
+    let score = rawScore;
+    if (committedMove && actionsEqual(action, committedMove)) score += PATH_TIEBREAK_BONUS;
+    if (action.type === 'move') {
+      const landedPos = computer === 'red' ? next.redPosition : next.bluePosition;
+      score -= repetitionPenalty(computer, landedPos);
+    }
     if (score > bestScore) { bestScore = score; best = action; }
   }
 
