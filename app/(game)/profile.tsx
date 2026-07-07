@@ -14,6 +14,7 @@ import { useAuthStore } from '../../store/authStore';
 import { updateNickname } from '../../hooks/useAuth';
 import { apiFetch } from '../../lib/api';
 import { InviteButton } from '../../components/ui/InviteButton';
+import { ScreenTexture } from '../../components/ui/ScreenTexture';
 
 interface HistoryEntry {
   outcome: 'win' | 'loss';
@@ -131,6 +132,7 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.screen}>
+      <ScreenTexture />
       {/* Header */}
       <View style={styles.header}>
         <Pressable style={styles.backBtn} onPress={() => router.back()}>
@@ -197,16 +199,21 @@ export default function ProfileScreen() {
             )}
 
             {saveError !== '' && <Text style={styles.saveError}>{saveError}</Text>}
-            <Text style={styles.ratingBig}>★ {profile?.rating ?? 1200}</Text>
           </View>
 
-          {/* Stats row */}
+          {/* Rating card */}
+          <View style={styles.ratingCard}>
+            <Text style={styles.ratingValue}>{profile?.rating ?? 1200}</Text>
+            <Text style={styles.ratingLabel}>Rating</Text>
+          </View>
+
+          {/* Stats row — separate cards, not one merged box */}
           <View style={styles.statsRow}>
             <View style={styles.statBox}>
               <Text style={styles.statValue}>{profile?.gamesPlayed ?? 0}</Text>
               <Text style={styles.statLabel}>Games</Text>
             </View>
-            <View style={[styles.statBox, styles.statBorder]}>
+            <View style={styles.statBox}>
               <Text style={[styles.statValue, styles.statWin]}>{profile?.wins ?? 0}</Text>
               <Text style={styles.statLabel}>Wins</Text>
             </View>
@@ -323,21 +330,53 @@ const styles = StyleSheet.create({
   cancelEditBtn: { paddingHorizontal: 8 },
   cancelEditText: { color: '#999', fontSize: 14, fontWeight: '600' },
   saveError: { color: '#EE2222', fontSize: 12, marginTop: -8 },
-  ratingBig: { fontSize: 18, fontWeight: '700', color: '#888' },
+
+  ratingCard: {
+    marginHorizontal: 24,
+    marginBottom: 16,
+    paddingVertical: 20,
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: '#E8E2D8',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 1,
+  },
+  ratingValue: { fontSize: 32, fontWeight: '900', color: '#4A3728' },
+  ratingLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#999',
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+    marginTop: 2,
+  },
 
   inviteBtn: { marginHorizontal: 24, marginTop: 16 },
   statsRow: {
     flexDirection: 'row',
+    gap: 10,
     marginHorizontal: 24,
+    marginBottom: 28,
+  },
+  statBox: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 16,
+    backgroundColor: '#FFF',
     borderRadius: 14,
     borderWidth: 1.5,
     borderColor: '#E8E2D8',
-    backgroundColor: '#FFF',
-    overflow: 'hidden',
-    marginBottom: 28,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.04,
+    shadowRadius: 6,
+    elevation: 1,
   },
-  statBox: { flex: 1, alignItems: 'center', paddingVertical: 16 },
-  statBorder: { borderLeftWidth: 1.5, borderRightWidth: 1.5, borderColor: '#E8E2D8' },
   statValue: { fontSize: 24, fontWeight: '800', color: '#1A1A1A' },
   statWin: { color: '#22AA66' },
   statLoss: { color: '#EE2222' },

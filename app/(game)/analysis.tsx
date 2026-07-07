@@ -12,31 +12,14 @@ import { router } from 'expo-router';
 import { useGameStore } from '../../store/gameStore';
 import { useAnalysisStore } from '../../store/analysisStore';
 import { EvalSparkline } from '../../components/ui/EvalSparkline';
+import { CLASSIFICATION_COLOR, CLASSIFICATION_LABEL } from '../../components/ui/moveClassificationStyle';
 import { analyzeGameAsync } from '@shared/game';
-import type { AnalyzedMove, MoveClassification } from '@shared/game';
+import type { AnalyzedMove } from '@shared/game';
 import type { PieceColor } from '@shared/types';
 
 const PIECE_COLORS: Record<PieceColor, string> = {
   red: '#E24B4A',
   blue: '#378ADD',
-};
-
-const CLASSIFICATION_LABEL: Record<MoveClassification, string> = {
-  best: 'Best',
-  good: 'Good',
-  inaccuracy: 'Inaccuracy',
-  mistake: 'Mistake',
-  blunder: 'Blunder',
-};
-
-// Deliberately outside the red/blue player-identity hues so a tag is never
-// mistaken for "whose move" — the tag always ships with its text label too.
-const CLASSIFICATION_COLOR: Record<MoveClassification, string> = {
-  best: '#2E9E5B',
-  good: '#3E9E8F',
-  inaccuracy: '#D9A441',
-  mistake: '#E0812F',
-  blunder: '#B23A3A',
 };
 
 export default function AnalysisScreen() {
@@ -120,7 +103,12 @@ export default function AnalysisScreen() {
           </View>
         </View>
 
-        <EvalSparkline values={evalValues} selectedPly={selectedPly} onSelectPly={setSelectedPly} />
+        <EvalSparkline
+          values={evalValues}
+          classifications={moves.map((m) => m.classification)}
+          selectedPly={selectedPly}
+          onSelectPly={setSelectedPly}
+        />
 
         <View style={styles.moveList}>
           {moves.map((move: AnalyzedMove) => {

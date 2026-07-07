@@ -15,6 +15,7 @@ import { emit } from '../../hooks/useSocket';
 import { useAuthStore } from '../../store/authStore';
 import type { GameState, TimerOption } from '@shared/types';
 import { CLIENT_BUILD_VERSION } from '@shared/types';
+import { ScreenTexture } from '../../components/ui/ScreenTexture';
 
 const TIMER_OPTIONS: TimerOption[] = [1, 2, 3, 5];
 
@@ -115,6 +116,7 @@ export default function LobbyScreen() {
   if (isAutoStart) {
     return (
       <SafeAreaView style={styles.screen}>
+        <ScreenTexture />
         <View style={styles.content}>
           <Text style={styles.matchedLabel}>Opponent found!</Text>
 
@@ -142,6 +144,7 @@ export default function LobbyScreen() {
   if (isHost) {
     return (
       <SafeAreaView style={styles.screen}>
+        <ScreenTexture />
         <View style={styles.content}>
           <Text style={styles.label}>Room Code</Text>
           <Text style={styles.roomCode}>{code}</Text>
@@ -214,6 +217,7 @@ export default function LobbyScreen() {
   // ── Joiner lobby UI ──────────────────────────────────────────────────────────
   return (
     <SafeAreaView style={styles.screen}>
+      <ScreenTexture />
       <View style={styles.content}>
         <Text style={styles.label}>Room Code</Text>
         <Text style={styles.roomCode}>{code}</Text>

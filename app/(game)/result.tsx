@@ -6,6 +6,7 @@ import { emit } from '../../hooks/useSocket';
 import { useGameStore } from '../../store/gameStore';
 import { useAnalysisStore } from '../../store/analysisStore';
 import { InviteButton } from '../../components/ui/InviteButton';
+import { ScreenTexture } from '../../components/ui/ScreenTexture';
 import { createInitialState } from '@shared/game';
 import type { PieceColor, TimerOption } from '@shared/types';
 
@@ -162,6 +163,7 @@ export default function ResultScreen() {
 
   return (
     <SafeAreaView style={styles.screen}>
+      <ScreenTexture />
       <View style={styles.content}>
         <Text style={[styles.winner, { color }]}>{label} WINS!</Text>
         {subtitle !== '' && <Text style={styles.subtitle}>{subtitle}</Text>}

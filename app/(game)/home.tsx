@@ -18,6 +18,7 @@ import { useAnalysisStore } from '../../store/analysisStore';
 import { apiFetch, warmUpApi } from '../../lib/api';
 import { HowToPlayModal } from '../../components/ui/HowToPlayModal';
 import { InviteButton } from '../../components/ui/InviteButton';
+import { ScreenTexture } from '../../components/ui/ScreenTexture';
 import { createInitialState } from '@shared/game';
 import type { AiDifficulty } from '@shared/game';
 import type { PieceColor, TimerOption } from '@shared/types';
@@ -157,6 +158,7 @@ export default function HomeScreen() {
 
   return (
     <SafeAreaView style={styles.screen}>
+      <ScreenTexture />
       <View style={styles.header}>
         <Pressable
           style={styles.profileBtn}
@@ -180,7 +182,7 @@ export default function HomeScreen() {
       <View style={styles.content}>
         {/* Single Player */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Single Player</Text>
+          <Text style={styles.sectionTitle}>Offline</Text>
           <Pressable style={[styles.btn, styles.btnPrimary]} onPress={() => setSheet('local')}>
             <Text style={styles.btnPrimaryText}>Local Game</Text>
           </Pressable>
@@ -191,7 +193,7 @@ export default function HomeScreen() {
 
         {/* Online */}
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Online Game</Text>
+          <Text style={styles.sectionTitle}>Online</Text>
 
           <Pressable
             style={[styles.btn, styles.btnPrimary]}
