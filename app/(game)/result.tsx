@@ -202,7 +202,7 @@ export default function ResultScreen() {
             </Pressable>
           )}
 
-          {playerWon && <InviteButton label="Challenge a Friend" />}
+          <InviteButton label={playerWon ? 'Challenge a Friend' : 'Invite a Friend'} />
 
           <Pressable
             style={[styles.btn, styles.btnSecondary]}

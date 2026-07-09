@@ -14,6 +14,7 @@ import { useAuthStore } from '../../store/authStore';
 import { updateNickname } from '../../hooks/useAuth';
 import { apiFetch } from '../../lib/api';
 import { InviteButton } from '../../components/ui/InviteButton';
+import { FeedbackButton } from '../../components/ui/FeedbackButton';
 import { ScreenTexture } from '../../components/ui/ScreenTexture';
 
 interface HistoryEntry {
@@ -264,6 +265,8 @@ export default function ProfileScreen() {
           ) : (
             !loading && <Text style={styles.emptyText}>No games played yet.</Text>
           )}
+
+          <FeedbackButton />
         </ScrollView>
       )}
     </SafeAreaView>
