@@ -19,6 +19,7 @@ import { apiFetch, warmUpApi } from '../../lib/api';
 import { HowToPlayModal } from '../../components/ui/HowToPlayModal';
 import { InviteButton } from '../../components/ui/InviteButton';
 import { ScreenTexture } from '../../components/ui/ScreenTexture';
+import { OfflineBanner } from '../../components/ui/OfflineBanner';
 import { createInitialState } from '@shared/game';
 import type { AiDifficulty } from '@shared/game';
 import type { PieceColor, TimerOption } from '@shared/types';
@@ -159,6 +160,7 @@ export default function HomeScreen() {
   return (
     <SafeAreaView style={styles.screen}>
       <ScreenTexture />
+      <OfflineBanner />
       <View style={styles.header}>
         <Pressable
           style={styles.profileBtn}

@@ -13,6 +13,7 @@ import { socket } from '../../lib/socketClient';
 import { emit } from '../../hooks/useSocket';
 import { useAuthStore } from '../../store/authStore';
 import { useGameStore } from '../../store/gameStore';
+import { OfflineBanner } from '../../components/ui/OfflineBanner';
 import type { MatchedPayload } from '@shared/types';
 import { CLIENT_BUILD_VERSION } from '@shared/types';
 
@@ -169,6 +170,7 @@ export default function MatchmakingScreen() {
 
   return (
     <SafeAreaView style={styles.screen}>
+      <OfflineBanner />
       <View style={styles.content}>
         <ActivityIndicator size="large" color="#4A3728" />
         <Text style={styles.title}>Finding opponent…</Text>

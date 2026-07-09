@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/react-native';
+import NetInfo from '@react-native-community/netinfo';
 import { useAuthStore } from '../store/authStore';
 
 const SERVER_URL = process.env.EXPO_PUBLIC_SERVER_URL ?? 'http://localhost:3001';
@@ -26,6 +27,18 @@ export async function apiFetch(path: string, opts: ApiOptions = {}): Promise<Res
   // TTL — so the goal is simply to straddle the blip until a resolve lands.
   const { method = 'GET', body, retries = 4, timeoutMs = 15000 } = opts;
   const token = useAuthStore.getState().token;
+
+  // A Sentry event on a flagship device (Galaxy S24 Ultra, Android 16) showed
+  // /ratings/me AND /lobby/create both failing all 5 retries back-to-back —
+  // consistent with the device having no real connectivity that whole
+  // session, not a server/DNS blip a retry burst can outlast. Checking NetInfo
+  // first skips ~12s of guaranteed-to-fail retries and Sentry noise for what's
+  // an expected offline state, and surfaces a clear message immediately
+  // instead of a generic "Network request failed" after a long wait.
+  const net = await NetInfo.fetch();
+  if (net.isConnected === false || net.isInternetReachable === false) {
+    throw new Error('No internet connection');
+  }
 
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
