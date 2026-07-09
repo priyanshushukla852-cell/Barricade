@@ -22,6 +22,7 @@ import { useAnalysisStore } from '../../store/analysisStore';
 import { useAuthStore } from '../../store/authStore';
 import { emit } from '../../hooks/useSocket';
 import { socket } from '../../lib/socketClient';
+import { areGameSoundsMuted, setGameSoundsMuted, subscribeGameSoundsMuted } from '../../lib/gameSounds';
 import { applyMove, applyWall, checkWinner, getComputerMove, getValidMoves } from '@shared/game';
 import { CLIENT_BUILD_VERSION } from '@shared/types';
 import type { AiDifficulty } from '@shared/game';
@@ -61,6 +62,9 @@ export default function GameScreen() {
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const chatOpenRef = useRef(false);
+
+  const [soundMuted, setSoundMuted] = useState(areGameSoundsMuted());
+  useEffect(() => subscribeGameSoundsMuted(setSoundMuted), []);
 
   function handleSocketError() {
     if (flashTimeoutRef.current) clearTimeout(flashTimeoutRef.current);
@@ -258,6 +262,13 @@ export default function GameScreen() {
 
       <View style={styles.header}>
         <TurnIndicator />
+        <Pressable
+          style={styles.muteBtn}
+          hitSlop={10}
+          onPress={() => setGameSoundsMuted(!soundMuted)}
+        >
+          <Text style={styles.muteIcon}>{soundMuted ? '🔇' : '🔊'}</Text>
+        </Pressable>
       </View>
 
       {gameState === null ? (
@@ -316,6 +327,8 @@ export default function GameScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#FAF7F2', paddingTop: 20, paddingBottom: 20 },
+  muteBtn: { padding: 4 },
+  muteIcon: { fontSize: 20 },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',

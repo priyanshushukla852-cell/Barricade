@@ -57,6 +57,13 @@
           "organization": "smash-tr",
           "project": "react-native"
         }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
       ]
     ],
     "extra": {

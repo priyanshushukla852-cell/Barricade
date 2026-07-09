@@ -1,5 +1,31 @@
 import { create } from 'zustand';
 import type { Direction, Edge, GameState, PieceColor, Position } from '@shared/types';
+import { playMoveSound, playWallSound } from '../lib/gameSounds';
+
+// A pristine createInitialState() output — used to recognize "a new game just
+// started" so that transition isn't misread as a move/wall (positions and
+// wall counts reset all at once, which would otherwise look like a giant
+// diff against whatever the previous game ended on).
+function isFreshGame(gs: GameState): boolean {
+  return gs.placedWalls.length === 0 && gs.redWallsRemaining === 10 && gs.blueWallsRemaining === 10;
+}
+
+function samePosition(a: Position, b: Position): boolean {
+  return a.row === b.row && a.col === b.col;
+}
+
+// Every mode (local/computer/online) funnels its post-action state through
+// setGameState, so diffing here — rather than in per-mode handlers — is the
+// one place that catches a move or wall placement regardless of source.
+function playSoundForTransition(prev: GameState | null, next: GameState | null): void {
+  if (!prev || !next || isFreshGame(next)) return;
+  const moved = !samePosition(prev.redPosition, next.redPosition) || !samePosition(prev.bluePosition, next.bluePosition);
+  if (moved) {
+    playMoveSound();
+  } else if (next.placedWalls.length > prev.placedWalls.length) {
+    playWallSound();
+  }
+}
 
 export interface DeflectedJumpEntry {
   jumpDir: Direction;
@@ -31,7 +57,7 @@ interface GameStoreActions {
   clearSelection: () => void;
 }
 
-export const useGameStore = create<GameStoreState & GameStoreActions>()((set) => ({
+export const useGameStore = create<GameStoreState & GameStoreActions>()((set, get) => ({
   gameState: null,
   playerColor: null,
   roomCode: null,
@@ -43,7 +69,10 @@ export const useGameStore = create<GameStoreState & GameStoreActions>()((set) =>
   wallPreviewValid: false,
   reconnecting: false,
 
-  setGameState: (gs) => set({ gameState: gs ?? null }),
+  setGameState: (gs) => {
+    playSoundForTransition(get().gameState, gs ?? null);
+    set({ gameState: gs ?? null });
+  },
   setPlayerColor: (color) => set({ playerColor: color }),
   setRoomCode: (code) => set({ roomCode: code }),
   setBoardOrigin: (origin) => set({ boardOrigin: origin }),

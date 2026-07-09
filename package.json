@@ -17,6 +17,7 @@
     "@react-native-google-signin/google-signin": "^16.1.2",
     "@sentry/react-native": "~7.2.0",
     "expo": "~54.0.33",
+    "expo-audio": "~1.1.1",
     "expo-clipboard": "~8.0.8",
     "expo-linking": "~8.0.12",
     "expo-router": "~6.0.23",
