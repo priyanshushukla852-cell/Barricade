@@ -17,3 +17,5 @@ export type { ComputerAction, AiDifficulty, PositionEvaluation } from './getComp
 export { analyzeGameAsync } from './analyzeGame';
 export type { MoveLogEntry, AnalyzedMove, GameAnalysis, MoveClassification, AnalysisProgress, AnalyzeCallbacks } from './analyzeGame';
 export { squareName, wallName, moveName } from './notation';
+export { inferMoveFromTransition } from './inferMoveFromTransition';
+export type { InferredMove } from './inferMoveFromTransition';

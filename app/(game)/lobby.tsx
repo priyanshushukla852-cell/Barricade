@@ -13,6 +13,7 @@ import * as Clipboard from 'expo-clipboard';
 import { socket } from '../../lib/socketClient';
 import { emit } from '../../hooks/useSocket';
 import { useAuthStore } from '../../store/authStore';
+import { useAnalysisStore } from '../../store/analysisStore';
 import type { GameState, TimerOption } from '@shared/types';
 import { CLIENT_BUILD_VERSION } from '@shared/types';
 import { ScreenTexture } from '../../components/ui/ScreenTexture';
@@ -54,6 +55,7 @@ export default function LobbyScreen() {
 
     function onGameState(_gs: GameState) {
       startedRef.current = true;
+      useAnalysisStore.getState().resetLog();
       router.replace({ pathname: '/(game)/game', params: { mode: 'online', roomCode: code } });
     }
 

@@ -52,7 +52,6 @@ export default function ResultScreen() {
 
   const isOnline = mode === 'online';
   const isComputer = mode === 'computer';
-  const isLocal = mode === 'local';
 
   const timerConfig = timerConfigParam ? (parseInt(timerConfigParam, 10) as TimerOption) : 0;
 
@@ -77,6 +76,7 @@ export default function ResultScreen() {
     function onRematchStarted({ playerColor: newColor }: { playerColor: PieceColor }) {
       setRematchState('starting');
       setPlayerColor(newColor);
+      useAnalysisStore.getState().resetLog();
       router.replace({
         pathname: '/(game)/game',
         params: { mode: 'online', roomCode: roomCode ?? '' },
@@ -193,7 +193,7 @@ export default function ResultScreen() {
             <Text style={styles.btnPrimaryText}>{rematchButtonLabel()}</Text>
           </Pressable>
 
-          {!isOnline && moveLogLength > 0 && (
+          {moveLogLength > 0 && (
             <Pressable
               style={[styles.btn, styles.btnSecondary]}
               onPress={() => router.push('/(game)/analysis')}

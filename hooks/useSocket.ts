@@ -3,6 +3,8 @@ import { useRouter } from 'expo-router';
 import { socket } from '../lib/socketClient';
 import { useGameStore } from '../store/gameStore';
 import { useAuthStore } from '../store/authStore';
+import { useAnalysisStore } from '../store/analysisStore';
+import { inferMoveFromTransition } from '@shared/game';
 import type { ClientToServerEvents, GameState, PieceColor } from '@shared/types';
 
 export function useSocket({
@@ -25,7 +27,17 @@ export function useSocket({
 
     if (!socket.connected) socket.connect();
 
+    // Online games have no server-exposed move history — the server only
+    // ever broadcasts full state — so this is the one place both players'
+    // moves get logged for post-game analysis: diff the previous broadcast
+    // against the new one. Covers both players uniformly (no separate
+    // "record my own move at emit time" path needed for online).
     function onGameState(gs: GameState) {
+      const prev = useGameStore.getState().gameState;
+      if (prev) {
+        const inferred = inferMoveFromTransition(prev, gs);
+        if (inferred) useAnalysisStore.getState().recordMove(inferred.color, inferred.action);
+      }
       setGameState(gs);
     }
 
