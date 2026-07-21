@@ -1,4 +1,4 @@
-import type { GameState, PieceColor, TimerOption } from '@shared/types';
+import type { GameState, PieceColor, Position, TimerOption } from '@shared/types';
 import { createInitialState } from './createInitialState';
 import { applyMove } from './applyMove';
 import { applyWall } from './applyWall';
@@ -80,6 +80,17 @@ const ANALYSIS_BUDGET_MS = 1200;
 // the same scale as ordinary positional deltas.
 const DELTA_CAP = 10;
 
+// Oscillation grading: the raw engine delta can't see repetition — when a
+// position's eval is flat (most extremely: one side is already lost and every
+// action scores the same), bouncing between two squares ties with the "best"
+// action every single ply and grades as Best, rewarding pointless shuffling
+// with a high accuracy figure. So analysis keeps a short history of each
+// color's occupied squares and adds a per-revisit penalty to the played
+// move's delta: the first return to a recent square grades at least an
+// inaccuracy, and repeated bouncing escalates through mistake to blunder.
+const REPEAT_WINDOW = 6;
+const REPEAT_DELTA_PER_VISIT = 1.5;
+
 // The eval sparkline shows relative advantage; mate-scale scores (±10000)
 // would flatten every other bar to invisibility, so clamp for display.
 const EVAL_DISPLAY_CLAMP = 12;
@@ -134,6 +145,13 @@ export async function analyzeGameAsync(
   const deltaSum = { red: 0, blue: 0 };
   const counted = { red: 0, blue: 0 };
   const blunderCount = { red: 0, blue: 0 };
+  // Squares each color occupied over its last REPEAT_WINDOW plies, for the
+  // oscillation penalty. Seeded with the starting squares so an immediate
+  // return to the start also counts as a revisit.
+  const recentSquares: Record<PieceColor, Position[]> = {
+    red: [state.redPosition],
+    blue: [state.bluePosition],
+  };
 
   const runningAccuracy = () => ({
     red: counted.red > 0 ? accuracyFromAvgDelta(deltaSum.red / counted.red) : 100,
@@ -146,14 +164,6 @@ export async function analyzeGameAsync(
     if (checkWinner(state)) break; // log ran past the game's actual end — stop safely
     const { action, color } = entry;
 
-    const evalResult = evaluateMove(state, action, ANALYSIS_DEPTH, ANALYSIS_BUDGET_MS);
-    const delta = Math.min(DELTA_CAP, Math.max(0, evalResult.bestScore - evalResult.actualScore));
-    const classification = classify(delta);
-
-    deltaSum[color] += delta;
-    counted[color] += 1;
-    if (classification === 'blunder') blunderCount[color] += 1;
-
     let next: GameState;
     try {
       next = action.type === 'move'
@@ -163,11 +173,41 @@ export async function analyzeGameAsync(
       break; // corrupted/out-of-sync log entry — stop rather than throw
     }
 
+    const evalResult = evaluateMove(state, action, ANALYSIS_DEPTH, ANALYSIS_BUDGET_MS);
+    const engineDelta = Math.max(0, evalResult.bestScore - evalResult.actualScore);
+
+    // Oscillation penalty: landing back on a recently-occupied square is
+    // graded down even when the engine scores it as tied-best (see the
+    // REPEAT_WINDOW comment above). Winning moves are exempt — stepping back
+    // onto a recent square to reach the goal row is not shuffling.
+    let repeatVisits = 0;
+    if (action.type === 'move' && checkWinner(next) === null) {
+      const landed = color === 'red' ? next.redPosition : next.bluePosition;
+      repeatVisits = recentSquares[color]
+        .filter((p) => p.row === landed.row && p.col === landed.col).length;
+    }
+
+    const delta = Math.min(DELTA_CAP, engineDelta + repeatVisits * REPEAT_DELTA_PER_VISIT);
+    const classification = classify(delta);
+
+    deltaSum[color] += delta;
+    counted[color] += 1;
+    if (classification === 'blunder') blunderCount[color] += 1;
+
+    if (action.type === 'move') {
+      const landed = color === 'red' ? next.redPosition : next.bluePosition;
+      recentSquares[color].push(landed);
+      if (recentSquares[color].length > REPEAT_WINDOW) recentSquares[color].shift();
+    }
+
     const notation = notateAction(action, color, state, next);
-    const bestNotation =
+    // When the grade dropped purely because of repetition, the engine's "best"
+    // can be the very move that was played — suppress the suggestion then.
+    let bestNotation =
       evalResult.bestAction && classification !== 'best'
         ? notateBest(evalResult.bestAction, color, state)
         : null;
+    if (bestNotation === notation) bestNotation = null;
 
     state = next;
 

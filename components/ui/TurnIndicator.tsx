@@ -9,7 +9,11 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useGameStore } from '../../store/gameStore';
 
-export function TurnIndicator() {
+// `thinking` — VS Computer only: the AI's synchronous search is (about to
+// start) running, so show "Thinking…" instead of "Opponent's turn". Must be
+// rendered before the search blocks the JS thread; the game screen flips the
+// flag during the pre-move delay.
+export function TurnIndicator({ thinking = false }: { thinking?: boolean }) {
   const gameState = useGameStore((s) => s.gameState);
   const playerColor = useGameStore((s) => s.playerColor);
   const reducedMotion = useReducedMotion();
@@ -39,6 +43,8 @@ export function TurnIndicator() {
     ? `${gameState.currentTurn === 'red' ? 'Red' : 'Blue'}'s turn`
     : isMyTurn
     ? 'Your turn'
+    : thinking
+    ? 'Thinking…'
     : "Opponent's turn";
 
   const labelColor = isLocalGame

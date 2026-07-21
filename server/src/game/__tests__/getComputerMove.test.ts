@@ -6,7 +6,7 @@ import { applyWall } from '../applyWall';
 import { checkWinner } from '../checkWinner';
 import type { GameState } from '@shared/types';
 
-const DIFFICULTIES: AiDifficulty[] = ['easy', 'medium', 'hard'];
+const DIFFICULTIES: AiDifficulty[] = ['easy', 'medium', 'hard', 'expert'];
 
 describe('getComputerMove', () => {
   it.each(DIFFICULTIES)('%s returns an applicable action from the initial state', (difficulty) => {
@@ -20,7 +20,7 @@ describe('getComputerMove', () => {
   });
 
   // Easy is excluded: it can randomly spend a wall instead of taking the win.
-  it.each(['medium', 'hard'] as AiDifficulty[])('%s seizes an immediate win', (difficulty) => {
+  it.each(['medium', 'hard', 'expert'] as AiDifficulty[])('%s seizes an immediate win', (difficulty) => {
     const state: GameState = {
       ...createInitialState(5),
       redPosition: { row: 7, col: 4 },
@@ -66,7 +66,7 @@ describe('getComputerMove', () => {
 // for red), and never reached the wall candidates. The fix (iterative
 // deepening) must keep the AI sane at ANY budget, so these tests starve it.
 describe('starved compute budget (slow device simulation)', () => {
-  it.each(['medium', 'hard'] as AiDifficulty[])(
+  it.each(['medium', 'hard', 'expert'] as AiDifficulty[])(
     '%s never moves backwards from a midgame race with a 1ms budget',
     (difficulty) => {
       const state: GameState = {
@@ -153,21 +153,71 @@ describe('wall reservation (hard must always keep 1-2 walls unless forced)', () 
   });
 });
 
+// Expert drops hard's early/mid wall rationing (the deeper search decides
+// freely) but MUST keep the explicit emergency reserve — no feasible search
+// depth can discover "save the last wall for later" on its own.
+describe('expert wall behavior (un-rationed, emergency reserve kept)', () => {
+  it('reserves its last wall when the opponent is not close to winning', () => {
+    const state: GameState = {
+      ...createInitialState(5),
+      redPosition: { row: 4, col: 4 },
+      bluePosition: { row: 8, col: 4 }, // blue at its own start — far from goal
+      redWallsRemaining: 1,
+      blueWallsRemaining: 3,
+      currentTurn: 'red',
+    };
+    const action = getComputerMove(state, 'expert', { budgetMs: 500 });
+    expect(action.type).not.toBe('wall');
+  });
+
+  it('still spends its LAST wall when the opponent is genuinely about to win', () => {
+    const state: GameState = {
+      ...createInitialState(5),
+      redPosition: { row: 4, col: 4 }, // too far to stop blue by moving
+      bluePosition: { row: 1, col: 4 }, // one step from its goal (row 0)
+      redWallsRemaining: 1,
+      blueWallsRemaining: 3,
+      currentTurn: 'red',
+    };
+    const action = getComputerMove(state, 'expert', { budgetMs: 500 });
+    expect(action.type).toBe('wall');
+  });
+
+  it('stops the opponent from winning next turn when a blocking wall exists', () => {
+    const state: GameState = {
+      ...createInitialState(5),
+      redPosition: { row: 1, col: 8 },
+      bluePosition: { row: 1, col: 0 },
+      currentTurn: 'red',
+    };
+    const action = getComputerMove(state, 'expert', { budgetMs: 500 });
+    expect(action.type).toBe('wall');
+  });
+});
+
 // Regression test for the multi-turn oscillation itself: getComputerMove has
 // no memory across calls, so a 2-cycle (bounce between the same two squares)
 // can look locally fine every single turn even though it makes zero progress
 // across many turns. Runs a long simulated game and checks that hard's own
 // position never repeats excessively within a short recent window — a loose
 // but effective regression guard against the AI getting stuck shuffling.
-describe('anti-oscillation (hard must not get stuck bouncing between squares)', () => {
-  it('never revisits the same square more than 3 times within its last 6 moves, over a full game', () => {
+describe('anti-oscillation (hard/expert must not get stuck bouncing between squares)', () => {
+  // Expert runs with a reduced budget so the full-game simulation stays fast;
+  // the repetition penalty is applied outside the search, so it is exercised
+  // identically at any budget.
+  it.each([
+    ['hard', undefined],
+    ['expert', 300],
+  ] as Array<[AiDifficulty, number | undefined]>)(
+    '%s never revisits the same square more than 3 times within its last 6 moves, over a full game',
+    (difficulty, budgetMs) => {
     const { getValidMoves } = require('../getValidMoves') as typeof import('../getValidMoves');
     let state = createInitialState(5);
     const redPositions: Array<{ row: number; col: number }> = [];
 
     for (let turn = 0; turn < 100 && !checkWinner(state); turn++) {
       if (state.currentTurn === 'red') {
-        const action = getComputerMove(state, 'hard');
+        const action = getComputerMove(state, difficulty, budgetMs ? { budgetMs } : undefined);
         state = action.type === 'move'
           ? applyMove(state, action.direction, action.landingOverride)
           : applyWall(state, action.edge);

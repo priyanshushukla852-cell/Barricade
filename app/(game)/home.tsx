@@ -316,14 +316,14 @@ export default function HomeScreen() {
 
                 <Text style={styles.sheetLabel}>Difficulty</Text>
                 <View style={styles.optionRow}>
-                  {(['easy', 'medium', 'hard'] as AiDifficulty[]).map((d) => (
+                  {(['easy', 'medium', 'hard', 'expert'] as AiDifficulty[]).map((d) => (
                     <Pressable
                       key={d}
                       style={[styles.chip, computerDifficulty === d && styles.chipSelected]}
                       onPress={() => setComputerDifficulty(d)}
                     >
                       <Text style={[styles.chipText, computerDifficulty === d && styles.chipTextSelected]}>
-                        {d === 'easy' ? 'Easy' : d === 'medium' ? 'Medium' : 'Hard'}
+                        {d === 'easy' ? 'Easy' : d === 'medium' ? 'Medium' : d === 'hard' ? 'Hard' : 'Expert'}
                       </Text>
                     </Pressable>
                   ))}

@@ -52,6 +52,9 @@ export function EvalSparkline({ values, classifications, selectedPly, onSelectPl
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.scroll}>
         <View style={[styles.chart, { height: HALF_HEIGHT * 2 }]}>
+          {/* Pinned axis labels so the up/down halves are self-explanatory. */}
+          <Text style={[styles.axisLabel, { color: RED, top: 4 }]}>Red ahead ▲</Text>
+          <Text style={[styles.axisLabel, { color: BLUE, bottom: 4 }]}>Blue ahead ▼</Text>
           <View style={[styles.zeroLine, { top: HALF_HEIGHT }]} />
           {values.map((value, ply) => {
             const clamped = Math.max(-MAX_DISPLAY_EVAL, Math.min(MAX_DISPLAY_EVAL, value));
@@ -99,6 +102,11 @@ export function EvalSparkline({ values, classifications, selectedPly, onSelectPl
           })}
         </View>
       </ScrollView>
+      <Text style={styles.caption}>
+        One bar per move: above the line means Red is ahead after that move, below means Blue is
+        ahead, and a taller bar means a bigger advantage. Dots mark inaccuracies, mistakes and
+        blunders. Tap a bar to highlight the move.
+      </Text>
     </View>
   );
 }
@@ -119,6 +127,21 @@ const styles = StyleSheet.create({
     backgroundColor: '#D0C8B8',
   },
   legendDot: { width: 8, height: 8, borderRadius: 4 },
+  axisLabel: {
+    position: 'absolute',
+    left: 8,
+    fontSize: 10,
+    fontWeight: '800',
+    opacity: 0.55,
+    zIndex: 1,
+  },
+  caption: {
+    fontSize: 11,
+    color: '#8C8578',
+    lineHeight: 15,
+    marginTop: 8,
+    paddingHorizontal: 4,
+  },
   legendText: { fontSize: 12, color: '#666', fontWeight: '600' },
   scroll: {
     backgroundColor: '#FFF',

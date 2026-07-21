@@ -37,7 +37,10 @@ export default function GameScreen() {
   const isOnline = mode === 'online';
   const isComputer = mode === 'computer';
   const difficulty: AiDifficulty =
-    rawDifficulty === 'hard' ? 'hard' : rawDifficulty === 'medium' ? 'medium' : 'easy';
+    rawDifficulty === 'expert' ? 'expert'
+      : rawDifficulty === 'hard' ? 'hard'
+      : rawDifficulty === 'medium' ? 'medium'
+      : 'easy';
 
   const gameState = useGameStore((s) => s.gameState);
   const playerColor = useGameStore((s) => s.playerColor);
@@ -56,6 +59,7 @@ export default function GameScreen() {
   const topColor: PieceColor = bottomColor === 'red' ? 'blue' : 'red';
 
   const [boardFlashError, setBoardFlashError] = useState(false);
+  const [computerThinking, setComputerThinking] = useState(false);
   const flashTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [chatOpen, setChatOpen] = useState(false);
@@ -150,18 +154,26 @@ export default function GameScreen() {
   // Fire the computer's move when it's the computer's turn.
   useEffect(() => {
     if (!isComputer) return;
-    if (!gameState || gameState.phase !== 'choosing') return;
-    if (!playerColor || gameState.currentTurn === playerColor) return;
+    if (!gameState || gameState.phase !== 'choosing') { setComputerThinking(false); return; }
+    if (!playerColor || gameState.currentTurn === playerColor) { setComputerThinking(false); return; }
 
-    const delay = difficulty === 'hard'
+    // Flag the thinking indicator BEFORE the timeout fires: the minimax search
+    // runs synchronously on the JS thread (up to 3s for expert), so the label
+    // must already be rendered during the pre-move delay — nothing repaints
+    // once the search starts.
+    setComputerThinking(true);
+
+    const delay = difficulty === 'expert'
+      ? 250 + Math.random() * 100   // 250–350 ms: enough time to paint "Thinking…" before the 3000 ms search blocks the JS thread
+      : difficulty === 'hard'
       ? 150 + Math.random() * 100   // 150–250 ms: hard's minimax has a 1500 ms budget of its own
       : difficulty === 'medium'
         ? 250 + Math.random() * 100 // 250–350 ms: minimax uses remaining 700 ms budget
         : 300 + Math.random() * 200; // 300–500 ms: easy is fast, small pause feels natural
     const id = setTimeout(() => {
       const state = useGameStore.getState().gameState;
-      if (!state || state.phase !== 'choosing') return;
-      if (!playerColor || state.currentTurn === playerColor) return;
+      if (!state || state.phase !== 'choosing') { setComputerThinking(false); return; }
+      if (!playerColor || state.currentTurn === playerColor) { setComputerThinking(false); return; }
 
       const action = getComputerMove(state, difficulty);
       // Fix: if the computed action throws (e.g. an invalid deflected-jump landing),
@@ -191,6 +203,7 @@ export default function GameScreen() {
           useGameStore.getState().setGameState(next);
         } catch { applyFallbackMove(); }
       }
+      setComputerThinking(false);
     }, delay);
 
     return () => clearTimeout(id);
@@ -261,7 +274,7 @@ export default function GameScreen() {
       {showTimer && <PlayerTimer color={topColor} flipped={isLocal} />}
 
       <View style={styles.header}>
-        <TurnIndicator />
+        <TurnIndicator thinking={computerThinking} />
         <Pressable
           style={styles.muteBtn}
           hitSlop={10}

@@ -13,7 +13,7 @@ export type ComputerAction =
   | { type: 'move'; direction: Direction; landingOverride?: Position }
   | { type: 'wall'; edge: Edge };
 
-export type AiDifficulty = 'easy' | 'medium' | 'hard';
+export type AiDifficulty = 'easy' | 'medium' | 'hard' | 'expert';
 
 // ─── Shared BFS helpers ──────────────────────────────────────────────────────
 
@@ -607,7 +607,7 @@ const PATH_TIEBREAK_BONUS = 0.05;
 // tracks each color's own last few squares and penalizes (not forbids — a
 // genuine dead end still needs an escape) landing back on one of them.
 const REPETITION_WINDOW = 6;
-const REPETITION_PENALTY = 3; // >> a typical eval delta, << the 10000 win/loss score
+const REPETITION_PENALTY = 3; // per visit — >> a typical eval delta, << the 10000 win/loss score
 const recentOwnPositions: Record<PieceColor, Position[]> = { red: [], blue: [] };
 const lastSeenTotalWalls: Record<PieceColor, number> = { red: 20, blue: 20 };
 
@@ -629,8 +629,17 @@ function updateRepetitionMemory(color: PieceColor, state: GameState, myPos: Posi
   if (history.length > REPETITION_WINDOW) history.shift();
 }
 
+// Frequency-weighted: each repeat visit compounds the penalty. A flat "was I
+// here recently" penalty proved insufficient against symmetric 2-cycles — once
+// BOTH bounce squares are in the window they carry the same flat penalty, it
+// cancels out of the comparison, and a modest eval preference for the pocket
+// (e.g. both bounce squares sit 2 steps closer to goal than the escape square)
+// keeps the bounce going forever. Scaling by visit count means the bounce
+// squares get ever more expensive on each cycle while an escape square stays
+// at 0, so the AI is guaranteed to break out after a bounce or two.
 function repetitionPenalty(color: PieceColor, candidatePos: Position): number {
-  return recentOwnPositions[color].some((p) => samePosition(p, candidatePos)) ? REPETITION_PENALTY : 0;
+  const visits = recentOwnPositions[color].filter((p) => samePosition(p, candidatePos)).length;
+  return visits * REPETITION_PENALTY;
 }
 
 // Structural equality for two actions — same move direction + landing square,
@@ -745,7 +754,16 @@ function computeRootScores(
   return scoreActionsIteratively(enumerateRootActions(state, maxRootWalls, wallCandidates), aiColor, depth, deadline);
 }
 
-function hardMove(state: GameState, budgetMs: number = HARD_BUDGET_MS): ComputerAction {
+// Full-root minimax shared by hard and expert: every root action (moves,
+// deflected jumps, and the given wall candidates) is scored uniformly via
+// iterative deepening. Difficulties differ only in depth, budget, and how
+// wall candidates are rationed.
+function fullRootMove(
+  state: GameState,
+  budgetMs: number,
+  searchDepth: number,
+  wallCandidates: Edge[],
+): ComputerAction {
   const computer = state.currentTurn;
   const deadline = Date.now() + budgetMs;
 
@@ -770,8 +788,7 @@ function hardMove(state: GameState, budgetMs: number = HARD_BUDGET_MS): Computer
 
   updateRepetitionMemory(computer, state, myPos);
 
-  const wallCandidates = tieredWallCandidates(state, computer, HARD_WALL_TIER_LIMITS).slice(0, HARD_MAX_ROOT_WALLS);
-  const scored = computeRootScores(state, computer, HARD_SEARCH_DEPTH, deadline, HARD_MAX_ROOT_WALLS, wallCandidates);
+  const scored = computeRootScores(state, computer, searchDepth, deadline, wallCandidates.length, wallCandidates);
 
   // Committed-path tie-break bonus keeps the AI from oscillating between
   // equal-scoring lines at a SINGLE decision point; the repetition penalty
@@ -793,6 +810,49 @@ function hardMove(state: GameState, budgetMs: number = HARD_BUDGET_MS): Computer
   return best ?? committedMove ?? { type: 'move', direction: getValidMoves(state)[0] ?? 'up' };
 }
 
+function hardMove(state: GameState, budgetMs: number = HARD_BUDGET_MS): ComputerAction {
+  const wallCandidates = tieredWallCandidates(state, state.currentTurn, HARD_WALL_TIER_LIMITS)
+    .slice(0, HARD_MAX_ROOT_WALLS);
+  return fullRootMove(state, budgetMs, HARD_SEARCH_DEPTH, wallCandidates);
+}
+
+// ─── Expert: hard tuned up — deeper, longer budget, un-rationed walls ────────
+//
+// Same full-root machinery as hard, three levers turned:
+// - Depth 6 (vs 5) with a 3000ms budget (vs 1500ms). Iterative deepening
+//   still guarantees a slow device plays the deepest COMPLETE round rather
+//   than a corrupted partial search — expert degrades to "hard-strength",
+//   never below.
+// - No wall rationing: hard's early/mid spending tiers exist as a crutch
+//   because depth 5 can't see far enough to value saving walls. Expert
+//   trusts the deeper search with the full scored candidate set
+//   (MAX_WALL_CANDIDATES), keeping ONLY the emergency-reserve tier — the
+//   "always keep the last 1-2 walls unless the opponent is about to win"
+//   guarantee still can't emerge from any feasible search depth, so it
+//   stays explicit.
+const EXPERT_SEARCH_DEPTH = 6;
+const EXPERT_BUDGET_MS = 3000;
+
+function expertWallCandidates(state: GameState, computer: PieceColor): Edge[] {
+  const wallsRemaining = computer === 'red' ? state.redWallsRemaining : state.blueWallsRemaining;
+  if (wallsRemaining === 0) return [];
+
+  if (wallsRemaining <= 2) {
+    // Emergency reserve — same guarantee as hard's 8-9-used tier.
+    const oppPos     = computer === 'red' ? state.bluePosition : state.redPosition;
+    const oppGoalRow = computer === 'red' ? 0 : 8;
+    const oppDist = bfsDistance(state.placedWalls, oppPos, oppGoalRow);
+    return oppDist <= 3 ? searchWallCandidates(state).slice(0, 1) : [];
+  }
+
+  return searchWallCandidates(state);
+}
+
+function expertMove(state: GameState, budgetMs: number = EXPERT_BUDGET_MS): ComputerAction {
+  const wallCandidates = expertWallCandidates(state, state.currentTurn);
+  return fullRootMove(state, budgetMs, EXPERT_SEARCH_DEPTH, wallCandidates);
+}
+
 // opts.budgetMs overrides the difficulty's default compute budget — used by
 // tests to simulate slow devices (a starved budget must degrade the search
 // depth gracefully, never the move quality floor).
@@ -801,6 +861,7 @@ export function getComputerMove(
   difficulty: AiDifficulty,
   opts?: { budgetMs?: number },
 ): ComputerAction {
+  if (difficulty === 'expert') return expertMove(state, opts?.budgetMs ?? EXPERT_BUDGET_MS);
   if (difficulty === 'hard') return hardMove(state, opts?.budgetMs ?? HARD_BUDGET_MS);
   if (difficulty === 'medium') return mediumMove(state, opts?.budgetMs ?? MEDIUM_BUDGET_MS);
   return easyMove(state);
